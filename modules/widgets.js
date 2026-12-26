@@ -9,6 +9,7 @@ import { DB } from '../db/indexeddb.js';
 import { createFaviconImg, getFaviconUrl, maxZIndex, setMaxZIndex } from './boards.js';
 import { search } from './search.js';
 import { askText } from './review.js';
+import { CARD_TYPES, addCard, drawTodos, newTodo } from './cards.js';
 import { say, offerUndo } from './undo.js';
 
 // ─────────────────────────────────────────────
@@ -331,80 +332,36 @@ export async function initScratchpadWidget() {
   }
 
   // To-Do Checklist logic
-  const saveAndRenderTodos = async () => {
-    await DB.settings.set('scratchpad_todos', todos);
-    if (!todoListEl) return;
-    todoListEl.innerHTML = '';
-
+  const renderTodos = () => {
     const remaining = todos.filter(t => !t.done).length;
-    if (todoCountBadge) {
-      todoCountBadge.textContent = remaining;
-      todoCountBadge.classList.toggle('hidden', remaining === 0);
-    }
-
-    if (todos.length === 0) {
-      todoListEl.innerHTML = '<div class="scratchpad-empty">No tasks yet — add one above! ✨</div>';
-      return;
-    }
-
-    todos.forEach(todo => {
-      const row = document.createElement('div');
-      row.className = 'scratchpad-todo-item' + (todo.done ? ' done' : '');
-      row.innerHTML = `
-        <label class="scratchpad-todo-label">
-          <input type="checkbox" class="scratchpad-todo-check" ${todo.done ? 'checked' : ''}>
-          <span class="scratchpad-todo-text">${_esc(todo.text)}</span>
-        </label>
-        <button class="scratchpad-todo-del" title="Remove task">✖</button>
-      `;
-
-      row.querySelector('.scratchpad-todo-check').addEventListener('change', (e) => {
-        todo.done = e.target.checked;
-        saveAndRenderTodos();
-      });
-
-      row.querySelector('.scratchpad-todo-del').addEventListener('click', () => {
-        const at = todos.indexOf(todo);
-        todos.splice(at, 1);
-        saveAndRenderTodos();
-        offerUndo('Task removed', () => { todos.splice(at, 0, todo); return saveAndRenderTodos(); });
-      });
-
-      todoListEl.appendChild(row);
-    });
+    todoCountBadge.textContent = remaining;
+    todoCountBadge.classList.toggle('hidden', remaining === 0);
+    if (todos.length) drawTodos(todoListEl, todos, editTodos);
+    else todoListEl.innerHTML = '<div class="scratchpad-empty">No tasks yet — add one above! ✨</div>';
+  };
+  const editTodos = async (change) => {
+    todos = await DB.settings.update('scratchpad_todos', all => change(all || []));
+    renderTodos();
+    window.dispatchEvent(new CustomEvent('boardtab:tasks'));
   };
 
   const addTodo = () => {
-    if (!todoInput) return;
     const text = todoInput.value.trim();
     if (!text) return;
-    todos.push({
-      id: 'todo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      text,
-      done: false
-    });
     todoInput.value = '';
-    saveAndRenderTodos();
+    editTodos(all => [...all, newTodo(text)]);
   };
+  btnAddTodo.addEventListener('click', addTodo);
+  todoInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addTodo(); });
 
-  if (btnAddTodo) btnAddTodo.addEventListener('click', addTodo);
-  if (todoInput) {
-    todoInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') addTodo();
-    });
-  }
+  btnClearDone.addEventListener('click', async () => {
+    const done = todos.filter(t => t.done);
+    if (!done.length) return;
+    await editTodos(all => all.filter(t => !t.done));
+    offerUndo('Done tasks cleared', () => editTodos(all => [...all, ...done]));
+  });
 
-  if (btnClearDone) {
-    btnClearDone.addEventListener('click', () => {
-      const done = todos.filter(t => t.done);
-      if (!done.length) return;
-      todos = todos.filter(t => !t.done);
-      saveAndRenderTodos();
-      offerUndo('Done tasks cleared', () => { todos.push(...done); return saveAndRenderTodos(); });
-    });
-  }
-
-  await saveAndRenderTodos();
+  renderTodos();
 
   // Draggable header
   if (headerHandle) {
@@ -750,7 +707,14 @@ export function initSpotlightAndShortcuts(actions) {
       title: 'Backup Now',
       subtitle: 'Save all boards, links, notes and settings to one file',
       run: actions.onBackup
-    }
+    },
+    ...CARD_TYPES.map(({ type, icon, name }) => ({
+      type: 'command',
+      icon,
+      title: `Add a ${name}`,
+      subtitle: 'A live card on your canvas',
+      run: () => addCard(type)
+    }))
   ];
 
   // Per-board commands: only listed after ">", so they do not crowd normal results
@@ -778,14 +742,18 @@ export function initSpotlightAndShortcuts(actions) {
     return cols.map(col => {
       const titleEl = col.querySelector('.board-header-title');
       const title = titleEl ? titleEl.textContent.trim() : 'Board';
-      const isFolder = col.dataset.columnType === 'folder';
       const linkCount = col.querySelectorAll('.bookmark-link-content').length;
+      const [icon, kind] = {
+        folder: ['📁', `Chrome Folder · ${linkCount} links`],
+        custom: ['📋', `Custom Board · ${linkCount} links`],
+        card: ['🗂️', 'Live Card']
+      }[col.dataset.columnType];
       return {
         type: 'board',
-        icon: isFolder ? '📁' : '📋',
+        icon,
         title,
-        subtitle: `${isFolder ? 'Chrome Folder' : 'Custom Board'} · ${linkCount} links`,
-        shortcut: 'Jump / Shift+↵ Open All',
+        subtitle: kind,
+        shortcut: col.dataset.cardId ? 'Jump' : 'Jump / Shift+↵ Open All',
         colEl: col
       };
     });

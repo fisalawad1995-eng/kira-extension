@@ -11,7 +11,9 @@
     "tabs",
     "contextMenus",
     "activeTab",
-    "scripting"
+    "scripting",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "*://suggestqueries.google.com/*",

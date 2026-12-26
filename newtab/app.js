@@ -29,6 +29,7 @@ import {
 import { initQuickSaveListener } from '../modules/quick-save.js';
 import { importFromChromeBookmarks, importFromHtmlFile } from '../modules/import.js';
 import { importFromJson, exportAll } from '../modules/export.js';
+import { buildCards, openCardMenu, getTrashedCards, setCardTrashed, deleteCard } from '../modules/cards.js';
 import {
   initAmbientClock, initWeatherWidget, initScratchpadWidget, initSessionStash,
   initSpotlightAndShortcuts, initCanvasPan
@@ -255,8 +256,9 @@ async function renderAll() {
 
   // Native bookmark folders
   const nativeFolders = await _getNativeFolders();
+  const cards = await buildCards();
 
-  if (!boards.length && !nativeFolders.length) {
+  if (!boards.length && !nativeFolders.length && !cards.length) {
     _lastRendered = thisRender;
     workspace.innerHTML = `
       <div class="empty-hint">
@@ -313,10 +315,13 @@ async function renderAll() {
     allColumns.push({ id: board.id, el });
   }
 
+  allColumns.push(...cards);
+
   // Renders can overlap: a newer one that already finished wins, and each swaps the boards in one go
   if (thisRender < _lastRendered) return;
   _lastRendered = thisRender;
-  const scrollLeft = workspace.scrollLeft;
+  const { scrollLeft } = workspace;
+  const typingIn = document.activeElement.closest('.live-card') && document.activeElement;
   workspace.innerHTML = '';
 
   if (layoutMode === 'grid') {
@@ -362,8 +367,10 @@ async function renderAll() {
   }
 
   workspace.scrollLeft = scrollLeft;
+  if (typingIn) typingIn.focus({ preventScroll: true });
   pruneSelection();
   _refreshSearchIndex();
+  window.dispatchEvent(new CustomEvent('boardtab:rendered'));
 }
 
 // ─────────────────────────────────────────────
@@ -401,6 +408,8 @@ btnAddBoard.addEventListener('click', () => {
   addBoardModal.classList.remove('hidden');
   setTimeout(() => newBoardTitleInput.focus(), 50);
 });
+
+document.getElementById('btn-add-card').addEventListener('click', (e) => openCardMenu(e.currentTarget));
 
 btnCancelAddBoard.addEventListener('click', () => addBoardModal.classList.add('hidden'));
 
@@ -868,19 +877,21 @@ btnTrashClose.addEventListener('click', () => trashPanel.classList.add('hidden')
 
 async function renderTrashPanel() {
   trashItemsList.innerHTML = '';
-  const [trashedBoards, trashedPages, items] = await Promise.all([
+  const [trashedBoards, trashedPages, trashedCards, items] = await Promise.all([
     getTrashedBoards(),
     getTrashedPages(),
+    getTrashedCards(),
     getTrashItems()
   ]);
 
-  if (!trashedBoards.length && !trashedPages.length && !items.length) {
+  if (!trashedBoards.length && !trashedPages.length && !trashedCards.length && !items.length) {
     trashItemsList.innerHTML = '<div class="trash-empty">Trash is empty</div>';
     return;
   }
 
   _renderTrashGroup('BOARD', '📋', trashedBoards, restoreBoardFromTrash, permanentlyDeleteBoard);
   _renderTrashGroup('PAGE', '📄', trashedPages, DB.pages.restore, DB.pages.delete);
+  _renderTrashGroup('CARD', '🗂️', trashedCards, (id) => setCardTrashed(id, false), deleteCard);
 
   // Section 2: Trashed Bookmarks
   if (items.length) {
@@ -959,7 +970,7 @@ function _renderTrashGroup(kind, icon, items, restore, remove) {
     };
     el.querySelector('.btn-trash-restore').addEventListener('click', () => act(restore));
     el.querySelector('.btn-trash-delete').addEventListener('click', () =>
-      _askDeleteForever(`${kind.toLowerCase()} and all its bookmarks`, () => act(remove)));
+      _askDeleteForever(kind === 'CARD' ? 'card' : `${kind.toLowerCase()} and all its bookmarks`, () => act(remove)));
     trashItemsList.appendChild(el);
   });
 }

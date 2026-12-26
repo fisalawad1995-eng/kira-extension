@@ -1,10 +1,16 @@
 // Board Tab — Service Worker (MV3)
-// Handles: Quick Save shortcut, context menu registration, message routing.
+// Handles: Quick Save shortcut, context menu registration, message routing, alarms.
+
+import { syncAlarms, ring } from '../modules/alarms.js';
+
+chrome.alarms.onAlarm.addListener((alarm) => ring(alarm.name));
+chrome.runtime.onStartup.addListener(syncAlarms); // Chrome may forget alarms when it closes
 
 // ─────────────────────────────────────────────
 // Install — register context menus
 // ─────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(() => {
+  syncAlarms(); // an update clears them
   chrome.contextMenus.create({
     id: 'bt-open-incognito',
     title: 'Open in Incognito',

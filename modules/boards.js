@@ -198,6 +198,24 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   return column;
 }
 
+/** A column for a live card: the header, dragging and resizing of a board around an empty body. */
+export function buildCardColumn(cardId, getMenu) {
+  const column = document.createElement('div');
+  column.className = 'board-column live-card';
+  column.dataset.columnType = 'card';
+  column.dataset.cardId = cardId;
+  _attachCanvasDrag(column, cardId);
+  attachBlurReveal(column);
+  column.appendChild(_buildHeader('', { onMore: (e, btn) => _showColumnMenu(e, btn, getMenu()) }));
+  const body = document.createElement('div');
+  body.className = 'card-body';
+  column.appendChild(body);
+  _attachResize(column, cardId);
+  return column;
+}
+
+export const columnId = (column) => column.dataset.boardId || column.dataset.folderId || column.dataset.cardId;
+
 // ─────────────────────────────────────────────
 // Build Custom Board Column with Page Tabs
 // ─────────────────────────────────────────────
@@ -628,7 +646,7 @@ function _attachCanvasDrag(column, identifier) {
 
       if (!isClick) {
         // Save new order
-        const newOrder = [...workspace.querySelectorAll('.board-column')].map(col => col.dataset.folderId || col.dataset.boardId);
+        const newOrder = [...workspace.querySelectorAll('.board-column')].map(columnId);
         await saveColumnOrder(newOrder);
       }
     }
@@ -840,12 +858,14 @@ function _buildHeader(title, actions) {
     actionsEl.appendChild(openAllBtn);
   }
 
-  const addBtn = document.createElement('button');
-  addBtn.className = 'board-header-btn';
-  addBtn.title = 'Add bookmark';
-  addBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
-  addBtn.addEventListener('click', (e) => { e.stopPropagation(); actions.onAdd(); });
-  actionsEl.appendChild(addBtn);
+  if (actions.onAdd) {
+    const addBtn = document.createElement('button');
+    addBtn.className = 'board-header-btn';
+    addBtn.title = 'Add bookmark';
+    addBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+    addBtn.addEventListener('click', (e) => { e.stopPropagation(); actions.onAdd(); });
+    actionsEl.appendChild(addBtn);
+  }
 
   const moreBtn = document.createElement('button');
   moreBtn.className = 'board-header-btn';
@@ -861,6 +881,24 @@ function _buildHeader(title, actions) {
 // ─────────────────────────────────────────────
 // Context Menus
 // ─────────────────────────────────────────────
+
+/** A plain menu at a point of the window. */
+export function openMenu(x, y, items) {
+  _closeAnyOpenMenu();
+  const menu = document.createElement('div');
+  menu.className = 'context-menu';
+  menu.append(...items.map(({ label, fn }) => {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.addEventListener('click', () => { _closeAnyOpenMenu(); fn(); });
+    return btn;
+  }));
+  document.body.appendChild(menu);
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+  setTimeout(() => document.addEventListener('click', _closeAnyOpenMenu, { once: true }), 0);
+}
+
 function _showColumnMenu(e, anchorBtn, handlers) {
   _closeAnyOpenMenu();
   const rect = anchorBtn.getBoundingClientRect();
@@ -871,7 +909,7 @@ function _showColumnMenu(e, anchorBtn, handlers) {
 
   const items = [
     { icon: _iconOpenAll, label: 'Open All Links', fn: handlers.onOpenAll },
-    { icon: _iconEdit, label: 'Rename Board', fn: handlers.onRename },
+    { icon: _iconEdit, label: 'Rename', fn: handlers.onRename },
     { icon: _iconPage, label: 'Add Page', fn: handlers.onAddPage },
     { icon: _iconExport, label: 'Export as JSON', fn: handlers.onExportBoard },
     { icon: _iconImport, label: 'Import JSON', fn: handlers.onImportJson },
@@ -1144,9 +1182,8 @@ export async function placeNewBoards(workspace, positions) {
   const START = 40;
   const snap = (n) => Math.ceil(n / GAP) * GAP;
   const cols = [...workspace.querySelectorAll('.board-column')];
-  const idOf = (col) => col.dataset.boardId || col.dataset.folderId;
   const rectOf = (col) => ({ x: col.offsetLeft, y: col.offsetTop, w: col.offsetWidth, h: col.offsetHeight });
-  const isPlaced = (col) => typeof positions[idOf(col)]?.x === 'number';
+  const isPlaced = (col) => typeof positions[columnId(col)]?.x === 'number';
 
   const taken = cols.filter(isPlaced).map(rectOf);
   const fresh = cols.filter(col => !isPlaced(col));
@@ -1164,7 +1201,7 @@ export async function placeNewBoards(workspace, positions) {
     col.style.left = `${x}px`;
     col.style.top = `${y}px`;
     taken.push({ x, y, w, h });
-    positions[idOf(col)] = { ...positions[idOf(col)], x, y, zIndex: 100 };
+    positions[columnId(col)] = { ...positions[columnId(col)], x, y, zIndex: 100 };
   }
   await DB.settings.set('board_positions', positions);
 }
@@ -1199,7 +1236,7 @@ export async function tidyUpCanvas(workspace) {
   let zCounter = 101;
 
   cols.forEach(col => {
-    const id = col.dataset.boardId || col.dataset.folderId;
+    const id = columnId(col);
     const rect = col.getBoundingClientRect();
     const w = rect.width || 300;
     const h = rect.height || 260;

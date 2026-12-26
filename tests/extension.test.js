@@ -868,3 +868,169 @@ describe('6. undo', { concurrency: 4 }, () => {
     for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /(^|[^.\w])(confirm|alert|prompt)\(/m, path.basename(f));
   });
 });
+
+// Adds a card from the + Card button and returns its column
+const addCard = async (page, name) => {
+  await page.click('#btn-add-card');
+  await page.locator('.context-menu button', { hasText: name }).click();
+  const card = page.locator('.live-card', { has: page.locator('.board-header-title', { hasText: name }) });
+  await card.waitFor();
+  return card;
+};
+const cardMenu = async (page, card, item) => {
+  await card.locator('.board-header').click({ button: 'right' });
+  await page.locator('.context-menu button', { hasText: item }).click();
+};
+
+describe('7. live cards', { concurrency: 4 }, () => {
+  test('a to-do list: add, tick, remove, undo; it stays and moves like a board', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    const card = await addCard(page, 'To-do List');
+    for (const text of ['Milk', '<b>Bread</b>', 'Eggs']) { await page.keyboard.type(text); await page.keyboard.press('Enter'); } // the box is ready to type in
+    await card.getByText('Milk').click();
+    await card.locator('.scratchpad-todo-item', { hasText: 'Bread' }).hover();
+    await card.locator('.scratchpad-todo-item', { hasText: 'Bread' }).locator('button').click();
+    await card.getByText('<b>Bread</b>').waitFor({ state: 'detached' });
+    await page.click('#toast button');
+    await card.getByText('<b>Bread</b>').waitFor();
+    assert.deepEqual(await card.locator('.scratchpad-todo-text').allTextContents(), ['Milk', '<b>Bread</b>', 'Eggs']);
+
+    const box = await card.boundingBox();
+    await page.mouse.move(box.x + 60, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 260, box.y + 220, { steps: 5 });
+    await page.mouse.up();
+    await cardMenu(page, card, 'Rename');
+    await page.fill('#rename-title-input', 'Shopping');
+    await page.keyboard.press('Enter');
+    const shopping = column(page, 'Shopping');
+    await shopping.waitFor();
+    await reload();
+    const now = await shopping.boundingBox();
+    assert.ok(Math.abs(now.x - box.x - 200) <= 20 && Math.abs(now.y - box.y - 200) <= 20);
+    assert.ok(await shopping.locator('input[type="checkbox"]').first().isChecked());
+    assert.equal(await shopping.locator('.scratchpad-todo-item').count(), 3);
+  });
+
+  test('a refresh while typing a note keeps the text and the cursor', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    const card = await addCard(page, 'Sticky Note');
+    await page.keyboard.type('Hello world');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+    await db(DB => DB.boards.create('From elsewhere'));
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('boardtab:refresh')));
+    await column(page, 'From elsewhere').waitFor();
+    await page.keyboard.type('big ');
+    assert.equal(await card.locator('textarea').inputValue(), 'Hello big world');
+    await page.waitForTimeout(400);
+    await reload();
+    assert.equal(await card.locator('textarea').inputValue(), 'Hello big world');
+  });
+
+  test('two open pages do not overwrite each other', async (t) => {
+    const { ctx, base, page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    const here = await addCard(page, 'To-do List');
+    const other = await ctx.newPage();
+    await other.goto(`${base}/newtab/index.html`);
+    const there = other.locator('.live-card');
+    await there.locator('input[type="text"]').fill('from there');
+    await page.bringToFront();
+    await here.locator('input[type="text"]').fill('from here');
+    await page.keyboard.press('Enter');
+    await there.getByText('from here').waitFor(); // while its own box is half filled in
+    await other.bringToFront();
+    assert.equal(await there.locator('input[type="text"]').inputValue(), 'from there');
+    await there.locator('input[type="text"]').press('Enter');
+    await here.getByText('from there').waitFor();
+    assert.deepEqual(await here.locator('.scratchpad-todo-text').allTextContents(), ['from here', 'from there']);
+  });
+
+  test('the focus timer runs, pauses, survives a reload and rings', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    const alarms = () => page.evaluate(() => chrome.alarms.getAll());
+    const card = await addCard(page, 'Focus Timer');
+    await card.getByRole('button', { name: '5', exact: true }).click();
+    await card.getByText('5:00').waitFor();
+    await card.getByRole('button', { name: 'Start' }).click();
+    await card.getByText('4:5').waitFor();
+    const [alarm] = await alarms();
+    assert.ok(Math.abs(alarm.scheduledTime - Date.now() - 300_000) < 10_000);
+    await reload();
+    await card.getByText('4:5').waitFor();
+    await card.getByRole('button', { name: 'Pause' }).click();
+    await card.getByRole('button', { name: 'Resume' }).waitFor();
+    assert.deepEqual(await alarms(), []);
+
+    await db(DB => DB.settings.update('cards', cards => cards.map(c => ({ ...c, left: 1500 }))));
+    await reload();
+    await card.getByRole('button', { name: 'Resume' }).click();
+    await card.getByText('Time is up').waitFor();
+    await page.waitForFunction(() => new Promise(r => chrome.notifications.getAll(all => r(Object.keys(all).some(k => k.startsWith('timer:'))))));
+  });
+
+  test('a countdown shows the days', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    await page.click('#btn-add-card');
+    await page.locator('.context-menu button', { hasText: 'Countdown' }).click();
+    await page.fill('#rename-title-input', 'Holiday');
+    await page.keyboard.press('Enter');
+    const card = column(page, 'Holiday');
+    const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    for (const [n, text] of [[200, '200 days left'], [1, '1 day left'], [0, 'Today'], [-3, '3 days ago']]) {
+      await card.locator('input[type="date"]').fill(day(n));
+      await card.getByText(text).waitFor();
+    }
+    await reload();
+    await card.getByText('3 days ago').waitFor();
+  });
+
+  test('a deleted card goes to Trash and comes back in its place', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    const card = await addCard(page, 'Sticky Note');
+    await page.keyboard.type('keep me');
+    await page.waitForTimeout(400);
+    const box = await card.boundingBox();
+    await cardMenu(page, card, 'Delete');
+    await card.waitFor({ state: 'detached' });
+    await reload(); // Undo is gone with the page, Trash is not
+    await page.click('#btn-trash');
+    await page.locator('.trash-item', { hasText: 'Sticky Note' }).locator('.btn-trash-restore').click();
+    await card.waitFor();
+    assert.equal(await card.locator('textarea').inputValue(), 'keep me');
+    assert.deepEqual(await card.boundingBox(), box);
+  });
+
+  test('cards work with no boards, in the grid, and from Ctrl+K', async (t) => {
+    const { page, db, reload, errors } = await open(t);
+    await command(page, 'sticky');
+    await page.locator('.live-card').waitFor();
+    await db(seed);
+    await db(DB => DB.settings.set('layout_mode', 'grid'));
+    await reload();
+    const note = await page.locator('.live-card').boundingBox();
+    const board = await column(page, 'Work').boundingBox();
+    await page.mouse.move(note.x + 60, note.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(board.x + 80, board.y + 60, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    const order = await db(DB => DB.settings.get('column_order'));
+    assert.match(order[0], /^card_/);
+    await page.keyboard.press('Control+k');
+    await page.fill('#spotlight-input', '#sticky');
+    await page.locator('.spotlight-item', { hasText: 'Live Card' }).waitFor();
+    assert.deepEqual(errors, []);
+  });
+});

@@ -7,10 +7,11 @@ const DB_VERSION = 1;
 
 let _db = null;
 
-// Tells other open Board Tab pages (and hears from the popup) that boards, pages or bookmarks changed
+// Tells other open Board Tab pages (and hears from the popup) that boards, pages, bookmarks or cards changed
 const _channel = new BroadcastChannel('boardtab');
-function _announce(store) {
-  if (store !== 'settings') _channel.postMessage(store);
+const SHARED_SETTINGS = ['cards'];
+function _announce(store, key) {
+  if (store !== 'settings' || SHARED_SETTINGS.includes(key)) _channel.postMessage(store);
 }
 export function onExternalChange(fn) {
   _channel.onmessage = fn;
@@ -162,7 +163,7 @@ async function _idbWrite(db, store, data) {
   return new Promise((resolve, reject) => {
     const tx = activeDb.transaction(store, 'readwrite');
     const req = tx.objectStore(store).put(data);
-    req.onsuccess = () => { _announce(store); resolve(req.result); };
+    req.onsuccess = () => { _announce(store, data.key); resolve(req.result); };
     req.onerror = () => reject(req.error);
   });
 }
@@ -459,6 +460,22 @@ export const DB = {
   settings: {
     get: (key) => _idbRead(_db, 'settings', key).then(r => r ? r.value : null),
     set: (key, value) => _idbWrite(_db, 'settings', { key, value }),
+    // Read and write in one step, so two open pages do not overwrite each other. change(value or null) returns the new value.
+    async update(key, change) {
+      const db = await _ensureDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('settings', 'readwrite');
+        const store = tx.objectStore('settings');
+        const req = store.get(key);
+        let value;
+        req.onsuccess = () => {
+          value = change(req.result?.value ?? null);
+          store.put({ key, value });
+        };
+        tx.oncomplete = () => { _announce('settings', key); resolve(value); };
+        tx.onabort = () => reject(tx.error);
+      });
+    },
     async getAll() {
       const rows = await _idbGetAll(_db, 'settings');
       return Object.fromEntries(rows.map(r => [r.key, r.value]));

@@ -105,6 +105,15 @@ input[type="radio"]:checked::after {
 }
 
 /* Search bar — centre of top bar */
+/* Narrower windows: these two keep their icon, so the search boxes keep their width */
+@media (max-width: 1600px) {
+  #btn-home,
+  #btn-import {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
 .search-wrapper {
   flex: 1;
   max-width: 480px;
@@ -409,6 +418,71 @@ input[type="radio"]:checked::after {
 .board-column.has-board-wallpaper .page-tab-bar {
   background: rgba(0, 0, 0, 0.35);
   backdrop-filter: blur(6px);
+}
+
+/* ── Live cards ── */
+.card-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.card-body .scratchpad-todo-input {
+  flex: none;
+  color-scheme: dark;
+}
+
+body[data-theme="light"] .card-body .scratchpad-todo-input {
+  color-scheme: light;
+}
+
+.card-body .scratchpad-todo-list {
+  padding: 0;
+}
+
+.card-note {
+  flex: 1;
+  min-height: 150px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: 14px/1.5 var(--font-ui);
+  resize: none;
+  outline: none;
+}
+
+.card-note::placeholder {
+  color: var(--text-secondary);
+}
+
+.card-big {
+  padding: 10px 0 4px;
+  text-align: center;
+  color: var(--text-primary);
+  font: 700 30px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.card-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.card-row .btn-purple,
+.card-row .btn-outline {
+  flex: 1;
+  padding: 8px 12px;
+}
+
+.card-row .scratchpad-mini-btn.active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-glow);
+  color: var(--text-primary);
 }
 
 /* Drag states */
