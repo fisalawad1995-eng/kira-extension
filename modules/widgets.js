@@ -69,12 +69,16 @@ export async function initAmbientClock() {
     }
   };
 
-  // Toggle 12h / 24h on clicking the clock pill
-  clockContainer.addEventListener('click', async () => {
-    _is24Hour = !_is24Hour;
-    await DB.settings.set('clock_24h', _is24Hour);
+  // 12h / 24h: in the settings, or with a click on the clock
+  const formatCheckbox = document.getElementById('clock-24h-checkbox');
+  formatCheckbox.checked = _is24Hour;
+  const setFormat = async (is24Hour) => {
+    _is24Hour = formatCheckbox.checked = is24Hour;
     updateClock();
-  });
+    await DB.settings.set('clock_24h', is24Hour);
+  };
+  formatCheckbox.addEventListener('change', () => setFormat(formatCheckbox.checked));
+  clockContainer.addEventListener('click', () => setFormat(!_is24Hour));
 
   updateClock();
   if (_clockInterval) clearInterval(_clockInterval);
@@ -129,10 +133,12 @@ export async function initWeatherWidget() {
     });
   }
 
-  badge.addEventListener('click', async () => {
+  const askCity = async () => {
     const savedLoc = (await DB.settings.get('weather_location')) || { name: 'Baghdad' };
     askText({ title: 'Live Weather', label: 'City', value: savedLoc.name || '', placeholder: 'e.g. Baghdad, London, Dubai, New York', onSave: setCity });
-  });
+  };
+  badge.addEventListener('click', askCity);
+  document.getElementById('btn-weather-city').addEventListener('click', askCity);
 
   const setCity = async (cityInput) => {
     badge.innerHTML = `<span class="weather-icon">⏳</span><span class="weather-temp">Locating…</span>`;

@@ -86,8 +86,6 @@ const accentCustomInput = document.getElementById('accent-custom-input');
 const blurCheckbox = document.getElementById('blur-toggle-checkbox');
 const styleToggles = document.querySelectorAll('.style-toggle');
 
-const btnLayoutSettings = document.getElementById('btn-layout-settings');
-const layoutSettingsMenu = document.getElementById('layout-settings-menu');
 const layoutModeRadios = document.querySelectorAll('input[name="layout-mode"]');
 
 // Add Board Modal
@@ -132,12 +130,6 @@ let activeBoardId = null;   // tracks the board column last interacted with
   });
 
   // Layout setting events
-  btnLayoutSettings.addEventListener('click', () => layoutSettingsMenu.classList.toggle('hidden'));
-  document.addEventListener('click', (e) => {
-    if (!btnLayoutSettings.contains(e.target) && !layoutSettingsMenu.contains(e.target)) {
-      layoutSettingsMenu.classList.add('hidden');
-    }
-  });
   const btnTidyCanvas = document.getElementById('btn-tidy-canvas');
   const updateTidyBtnVisibility = () => {
     if (btnTidyCanvas) btnTidyCanvas.classList.toggle('hidden', layoutMode !== 'canvas');
@@ -146,7 +138,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
 
   if (btnTidyCanvas) {
     btnTidyCanvas.addEventListener('click', async () => {
-      layoutSettingsMenu.classList.add('hidden');
+      settingsPanel.classList.add('hidden');
       await tidyUpCanvas(workspace);
     });
   }
@@ -222,7 +214,6 @@ let activeBoardId = null;   // tracks the board column last interacted with
       document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden'));
       settingsPanel.classList.add('hidden');
       trashPanel.classList.add('hidden');
-      layoutSettingsMenu.classList.add('hidden');
       closeAnyOpenMenu();
       clearSelection();
     }

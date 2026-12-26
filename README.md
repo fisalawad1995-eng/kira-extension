@@ -13,6 +13,7 @@ Your new tab as a visual bookmark workspace. This guide covers every feature.
 ## New in 3.2
 
 - **A notification when an update is ready**, also when no Board Tab is open. It comes once for each new version. Click it to open Board Tab, see what is new and update. Chrome has to be running, and notifications for Chrome have to be allowed on the computer.
+- **One *Settings* button** at the bottom left, with all settings in one panel. New in there: the workspace layout (it had its own round button at the bottom right), the 24-hour clock and the weather city. Clicking the clock or the weather in the top bar still works.
 
 ---
 

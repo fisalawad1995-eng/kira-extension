@@ -133,12 +133,12 @@
           <line x1="12" y1="17.5" x2="12" y2="17.6" />
         </svg>
       </button>
-      <button id="btn-open-settings" class="floating-settings-btn" title="Style settings">
+      <button id="btn-open-settings" class="floating-settings-btn" title="All settings">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-          <circle cx="8.5" cy="8.5" r="1.5" />
-          <polyline points="21 15 16 10 5 21" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
+        Settings
       </button>
     </div>
   </header>
@@ -336,7 +336,7 @@
   ══════════════════════════════ -->
   <aside id="settings-panel" class="settings-sidebar hidden">
     <div class="settings-header">
-      <h2>Style</h2>
+      <h2>Settings</h2>
     </div>
 
     <!-- Light / Dark toggle -->
@@ -364,6 +364,18 @@
       </div>
     </div>
 
+    <!-- Layout -->
+    <div class="settings-section">
+      <div class="section-header">WORKSPACE LAYOUT</div>
+      <div class="section-content layout-options">
+        <label><input type="radio" name="layout-mode" value="canvas" checked> Free Canvas</label>
+        <label><input type="radio" name="layout-mode" value="grid"> Smooth Grid</label>
+        <button id="btn-tidy-canvas" class="btn-tidy-canvas" title="Auto-align cards into a clean grid (Shortcut: T)">
+          ✨ Tidy Up Canvas
+        </button>
+      </div>
+    </div>
+
     <!-- Ambient Widgets -->
     <div class="settings-section">
       <div class="section-header">AMBIENT WIDGETS</div>
@@ -381,6 +393,17 @@
         </div>
         <div class="settings-toggle-row">
           <div>
+            <div class="settings-toggle-label">24-hour Clock</div>
+            <div class="settings-toggle-desc">Show 13:00 instead of 1:00 PM</div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="clock-24h-checkbox">
+            <span class="toggle-track"></span>
+            <span class="toggle-knob"></span>
+          </label>
+        </div>
+        <div class="settings-toggle-row">
+          <div>
             <div class="settings-toggle-label">Live Weather Badge</div>
             <div class="settings-toggle-desc">Show local temperature & sky conditions</div>
           </div>
@@ -390,6 +413,8 @@
             <span class="toggle-knob"></span>
           </label>
         </div>
+        <button class="btn-outline" id="btn-weather-city"
+          style="width:100%;font-size:12px;padding:6px 12px;">Change Weather City</button>
       </div>
     </div>
 
@@ -609,33 +634,6 @@
           <span><strong>&gt;</strong> Commands</span>
         </div>
       </div>
-    </div>
-
-    <!-- ══════════════════════════════
-       LAYOUT SETTINGS
-  ══════════════════════════════ -->
-    <button id="btn-layout-settings" class="floating-settings-btn" title="Layout settings">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <rect x="3" y="3" width="7" height="7"></rect>
-        <rect x="14" y="3" width="7" height="7"></rect>
-        <rect x="14" y="14" width="7" height="7"></rect>
-        <rect x="3" y="14" width="7" height="7"></rect>
-      </svg>
-    </button>
-
-    <div id="layout-settings-menu" class="layout-settings-menu hidden">
-      <div class="menu-title">Workspace Layout</div>
-      <div class="menu-options">
-        <label>
-          <input type="radio" name="layout-mode" value="canvas" checked> Free Canvas
-        </label>
-        <label>
-          <input type="radio" name="layout-mode" value="grid"> Smooth Grid
-        </label>
-      </div>
-      <button id="btn-tidy-canvas" class="btn-tidy-canvas" title="Auto-align cards into a clean grid (Shortcut: T)">
-        ✨ Tidy Up Canvas
-      </button>
     </div>
 
     <script type="module" src="app.js"></script>

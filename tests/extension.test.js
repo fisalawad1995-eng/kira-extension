@@ -315,6 +315,48 @@ describe('2. daily fixes', { concurrency: 4 }, () => {
     assert.deepEqual(titles.slice(0, 3), ['t0', 't1', 't2']);
     assert.equal(titles.length, 990);
   });
+
+  test('one Settings button leads to all settings', async (t) => {
+    const { page, db, reload, errors } = await open(t);
+    await db(seed);
+    await reload();
+    const panel = page.locator('#settings-panel');
+    const button = page.getByRole('button', { name: 'Settings', exact: true });
+    assert.equal(await page.locator('.floating-settings-btn').count(), 1);
+    await button.click();
+    await panel.getByRole('heading', { name: 'Settings' }).waitFor();
+    for (const name of ['Backup Now', 'Check for Updates', 'Upload Wallpaper', 'Light']) assert.ok(await panel.getByRole('button', { name, exact: true }).count(), name);
+
+    // the layout
+    await panel.getByLabel('Smooth Grid').check();
+    await page.locator('.workspace.layout-grid').waitFor();
+    assert.ok(await panel.getByRole('button', { name: 'Tidy Up' }).isHidden()); // only for the free canvas
+    await reload();
+    await page.locator('.workspace.layout-grid').waitFor();
+    await button.click();
+    await panel.getByLabel('Free Canvas').check();
+    await panel.getByRole('button', { name: 'Tidy Up' }).click();
+    await page.locator('#settings-panel.hidden').waitFor({ state: 'attached' }); // so that the tidy canvas can be seen
+
+    // the clock: the same setting here and in the top bar
+    await button.click();
+    const clock = page.locator('#ambient-time');
+    assert.match(await clock.textContent(), /[AP]M/);
+    await panel.locator('label', { has: page.locator('#clock-24h-checkbox') }).click();
+    await page.waitForFunction(() => /^\d\d:\d\d$/.test(document.getElementById('ambient-time').textContent));
+    await reload();
+    assert.match(await clock.textContent(), /^\d\d:\d\d$/);
+    assert.ok(await page.locator('#clock-24h-checkbox').isChecked());
+    await page.click('#ambient-clock-widget');
+    assert.ok(!await page.locator('#clock-24h-checkbox').isChecked());
+
+    // the weather
+    await button.click();
+    await panel.getByRole('button', { name: 'Weather City' }).click();
+    await page.locator('.modal:not(.hidden)', { hasText: 'City' }).waitFor();
+    await page.keyboard.press('Escape');
+    assert.deepEqual(errors, []);
+  });
 });
 
 describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
