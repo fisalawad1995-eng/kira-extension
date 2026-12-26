@@ -6,6 +6,7 @@ import { DB } from '../db/indexeddb.js';
 import { attachBlurReveal } from './privacy.js';
 import { exportBoard, exportPage } from './export.js';
 import { applyBoardWallpaper } from './theme.js';
+import { attachSelect } from './selection.js';
 
 // ─────────────────────────────────────────────
 // State
@@ -276,6 +277,8 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
     const items = bookmarksByPage[page.id] || [];
     items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
       itemType: 'custom', itemId: item.id, boardId: board.id, pageId: page.id,
+      note: item.description, tags: item.tags,
+      onEditDetails: () => handlers.onEditDetails(item.id),
       onDelete: async () => {
         await DB.bookmarks.softDelete(item.id);
         handlers.onRefresh();
@@ -344,8 +347,25 @@ export function buildBookmarkRow(title, url, opts) {
   titleSpan.textContent = title || url;
   titleSpan.title = title || url;
 
+  const text = document.createElement('div');
+  text.className = 'bookmark-text';
+  text.appendChild(titleSpan);
+  if (opts.note || opts.tags?.length) {
+    const meta = document.createElement('div');
+    meta.className = 'bookmark-meta';
+    meta.title = opts.note || '';
+    (opts.tags || []).forEach(tag => {
+      const pill = document.createElement('span');
+      pill.className = 'bookmark-tag';
+      pill.textContent = '#' + tag;
+      meta.appendChild(pill);
+    });
+    meta.append(opts.note || '');
+    text.appendChild(meta);
+  }
+
   link.appendChild(faviconImg);
-  link.appendChild(titleSpan);
+  link.appendChild(text);
 
   const deleteLabel = opts.itemType === 'folder' ? 'Delete from Chrome' : 'Move to Trash';
   const actions = document.createElement('div');
@@ -419,6 +439,7 @@ export function buildBookmarkRow(title, url, opts) {
 
   wrapper.appendChild(link);
   wrapper.appendChild(actions);
+  if (opts.itemType === 'custom') attachSelect(wrapper, opts.itemId);
 
   wrapper.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -964,6 +985,13 @@ function _showBookmarkRowMenu(e, { url, opts, deleteLabel, onRename }) {
       onRename();
     });
     menu.appendChild(renameBtn);
+  }
+
+  if (opts.onEditDetails) {
+    const detailsBtn = document.createElement('button');
+    detailsBtn.innerHTML = _iconPage + ' Edit note &amp; tags';
+    detailsBtn.addEventListener('click', () => { _closeAnyOpenMenu(); opts.onEditDetails(); });
+    menu.appendChild(detailsBtn);
   }
 
   const copyBtn = document.createElement('button');

@@ -3,6 +3,16 @@
 
 let _searchIndex = []; // flat array of indexable entries
 
+/** "#Work, later" → ["work", "later"] */
+export function parseTags(raw) {
+  return [...new Set(
+    (raw || '')
+      .split(/[\s,]+/)
+      .map(t => t.replace(/^#+/, '').trim().toLowerCase())
+      .filter(Boolean)
+  )].slice(0, 12);
+}
+
 // ─────────────────────────────────────────────
 // Build / refresh index
 // ─────────────────────────────────────────────
@@ -22,6 +32,7 @@ export function buildSearchIndex(items) {
     title_lower: (bk.title || '').toLowerCase(),
     url_lower: (bk.url || '').toLowerCase(),
     tags_lower: (bk.tags || []).join(' ').toLowerCase(),
+    note_lower: (bk.description || '').toLowerCase(),
     page_title_lower: (bk.page_title || '').toLowerCase(),
     board_title_lower: (bk.board_title || '').toLowerCase(),
     // original refs for display
@@ -70,6 +81,7 @@ function _scoreEntry(entry, q, exact) {
     if (entry.title_lower.includes(q)) score += 3;
     if (entry.tags_lower.includes(q)) score += 2;
     if (entry.url_lower.includes(q)) score += 1;
+    if (entry.note_lower.includes(q)) score += 1;
   } else {
     // token-overlap fuzzy: every query token must appear somewhere
     const tokens = q.split(/\s+/).filter(Boolean);
@@ -85,6 +97,7 @@ function _scoreEntry(entry, q, exact) {
     else if (tagMatches > 0) score += tagMatches;
 
     if (urlMatches === tokens.length) score += urlMatches;
+    if (tokens.every(t => entry.note_lower.includes(t))) score += tokens.length;
   }
 
   return score;

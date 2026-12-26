@@ -1,4 +1,5 @@
 import { init as initDB, DB } from '../db/indexeddb.js';
+import { parseTags } from '../modules/search.js';
 
 // ─────────────────────────────────────────────
 // Quick Save popup
@@ -64,15 +65,6 @@ const state = {
 // ─────────────────────────────────────────────
 function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
-}
-
-function parseTags(raw) {
-  return [...new Set(
-    (raw || '')
-      .split(/[\s,]+/)
-      .map(t => t.replace(/^#+/, '').trim().toLowerCase())
-      .filter(Boolean)
-  )].slice(0, 12);
 }
 
 function tabsQuery(q) {

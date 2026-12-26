@@ -386,7 +386,7 @@ export const DB = {
     create: (pageId, item) => DB.bookmarks.createMany(pageId, [item]).then(([bk]) => bk),
     async createMany(pageId, items) {
       const existing = await DB.bookmarks.getForPage(pageId);
-      const start = existing.length ? Math.max(...existing.map(b => b.order)) + 1 : 0;
+      const start = Math.max(-1, ...existing.map(b => b.order)) + 1;
       const rows = items.map(({ url, title, favicon = '', description = '', tags = [] }, i) => ({
         id: _uuid('bk'),
         page_id: pageId,
@@ -402,6 +402,17 @@ export const DB = {
       }));
       await _idbWriteAll({ bookmarks: rows });
       return rows;
+    },
+    // Apply change(bookmark, index) to several bookmarks in one transaction
+    async updateMany(ids, change) {
+      const rows = (await Promise.all(ids.map(id => DB.bookmarks.get(id)))).filter(Boolean);
+      rows.forEach((bk, i) => { change(bk, i); bk.updated_at = Date.now(); });
+      await _idbWriteAll({ bookmarks: rows });
+    },
+    async moveMany(ids, pageId) {
+      const existing = await DB.bookmarks.getForPage(pageId);
+      const start = Math.max(-1, ...existing.map(b => b.order)) + 1;
+      await DB.bookmarks.updateMany(ids, (bk, i) => { bk.page_id = pageId; bk.order = start + i; });
     },
     async softDelete(id) {
       const bk = await DB.bookmarks.get(id);

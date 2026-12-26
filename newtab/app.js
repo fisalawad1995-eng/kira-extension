@@ -2,7 +2,8 @@
 // Central orchestrator: wires all modules, handles UI events, renders workspace.
 
 import { init as initDB, DB, onExternalChange } from '../db/indexeddb.js';
-import { buildSearchIndex, search } from '../modules/search.js';
+import { buildSearchIndex, search, parseTags } from '../modules/search.js';
+import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
 import {
   buildBoardColumn, buildFolderColumn,
   loadBoardPositions, setMaxZIndex, layoutMode, setLayoutMode, loadColumnOrder, getFaviconUrl, createFaviconImg,
@@ -208,8 +209,10 @@ let activeBoardId = null;   // tracks the board column last interacted with
       trashPanel.classList.add('hidden');
       layoutSettingsMenu.classList.add('hidden');
       closeAnyOpenMenu();
+      clearSelection();
     }
   });
+  initSelection({ onOpen: _openAllInItems, onChanged: renderAll });
 
   // Listen for quick-save refresh, and for changes made in the popup or another Board Tab page
   window.addEventListener('boardtab:refresh', renderAll);
@@ -298,6 +301,7 @@ async function renderAll() {
       onRenameBoard: _renameBoard,
       onDeleteBoard: _deleteBoard,
       onAddPage: _addPage,
+      onEditDetails: openDetailsModal,
       onImportJson: () => importJsonInput.click(),
       onRefresh: renderAll,
       onReorder: renderAll,
@@ -355,6 +359,7 @@ async function renderAll() {
   }
 
   workspace.scrollLeft = scrollLeft;
+  pruneSelection();
   _refreshSearchIndex();
 }
 
@@ -563,6 +568,35 @@ btnConfirmAdd.addEventListener('click', async () => {
 addLinkInput.addEventListener('keydown', e => { if (e.key === 'Enter') btnConfirmAdd.click(); });
 
 // ─────────────────────────────────────────────
+// NOTE & TAGS MODAL
+// ─────────────────────────────────────────────
+const detailsModal = document.getElementById('details-modal');
+const detailsNote = document.getElementById('details-note');
+const detailsTags = document.getElementById('details-tags');
+let detailsBookmarkId = null;
+
+async function openDetailsModal(bookmarkId) {
+  const bk = await DB.bookmarks.get(bookmarkId);
+  if (!bk) return;
+  detailsBookmarkId = bookmarkId;
+  detailsNote.value = bk.description || '';
+  detailsTags.value = (bk.tags || []).map(t => '#' + t).join(' ');
+  detailsModal.classList.remove('hidden');
+  detailsNote.focus();
+}
+
+document.getElementById('btn-cancel-details').addEventListener('click', () => detailsModal.classList.add('hidden'));
+document.getElementById('btn-save-details').addEventListener('click', async () => {
+  await DB.bookmarks.updateMany([detailsBookmarkId], (bk) => {
+    bk.description = detailsNote.value.trim();
+    bk.tags = parseTags(detailsTags.value);
+  });
+  detailsModal.classList.add('hidden');
+  renderAll();
+});
+detailsTags.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('btn-save-details').click(); });
+
+// ─────────────────────────────────────────────
 // SMART SEARCH
 // ─────────────────────────────────────────────
 async function _refreshSearchIndex() {
@@ -579,7 +613,8 @@ async function _refreshSearchIndex() {
     favicon: bk.favicon || '',
     board_title: boardMap[pageMap[bk.page_id]?.board_id]?.title || 'Board',
     page_title: pageMap[bk.page_id]?.title || 'Page',
-    tags: bk.tags || []
+    tags: bk.tags || [],
+    description: bk.description || ''
   }));
 
   const formattedNative = [];

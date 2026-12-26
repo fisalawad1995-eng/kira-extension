@@ -269,3 +269,95 @@ describe('2. daily fixes', { concurrency: 4 }, () => {
     assert.equal(titles.length, 990);
   });
 });
+
+describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
+  test('notes and tags show on the board, can be edited and searched', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await db(async (DB, id) => DB.bookmarks.save({ ...await DB.bookmarks.get(id), description: 'zebra <b>note</b>', tags: ['mytag'] }), ids.alpha);
+    await reload();
+    const row = page.locator('.bookmark-item', { hasText: 'Alpha' });
+    await row.getByText('#mytag').waitFor();
+    await row.getByText('zebra <b>note</b>').waitFor();
+    await page.fill('#search-input', 'zebra');
+    await page.locator('.search-result-item', { hasText: 'Alpha' }).waitFor();
+    await page.fill('#search-input', '');
+
+    await row.click({ button: 'right' });
+    await page.locator('.context-menu button', { hasText: 'Edit note & tags' }).click();
+    await page.locator('#details-modal').waitFor();
+    assert.equal(await page.inputValue('#details-note'), 'zebra <b>note</b>');
+    assert.equal(await page.inputValue('#details-tags'), '#mytag');
+    await page.fill('#details-note', 'lion');
+    await page.fill('#details-tags', 'Later, #work');
+    await page.click('#btn-save-details');
+    await row.getByText('#later').waitFor();
+    await row.getByText('lion').waitFor();
+    assert.deepEqual((await db((DB, id) => DB.bookmarks.get(id), ids.alpha)).tags, ['later', 'work']);
+  });
+
+  const many = async (DB) => {
+    const a = await DB.boards.create('Inbox');
+    const from = await DB.pages.create(a.id, 'General');
+    const b = await DB.boards.create('Target');
+    const to = await DB.pages.create(b.id, 'Keep');
+    await DB.bookmarks.createMany(from.id, [1, 2, 3, 4, 5].map(n => ({ url: `https://n.example/${n}`, title: 'Link ' + n })));
+    return { from: from.id, to: to.id };
+  };
+  const titles = (DB, pageId) => DB.bookmarks.getForPage(pageId).then(r => r.map(b => b.title));
+  const pick = async (page, title, modifiers) => {
+    const row = page.locator('.bookmark-item', { hasText: title });
+    await row.hover();
+    await row.locator('.bookmark-select').click({ modifiers });
+  };
+
+  test('select a range and move it to another board', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    const ids = await db(many);
+    await reload();
+    await pick(page, 'Link 2');
+    await pick(page, 'Link 4', ['Shift']);
+    assert.match(await page.textContent('#selection-count'), /^3 /);
+    // while selecting, a click on a link toggles it instead of opening it
+    const tabs = ctx.pages().length;
+    await page.locator('.bookmark-item', { hasText: 'Link 5' }).locator('.bookmark-title').click();
+    assert.match(await page.textContent('#selection-count'), /^4 /);
+    assert.equal(ctx.pages().length, tabs);
+
+    await page.selectOption('#selection-move', ids.to);
+    await column(page, 'Target').getByText('Link 5').waitFor();
+    assert.deepEqual(await db(titles, ids.to), ['Link 2', 'Link 3', 'Link 4', 'Link 5']);
+    assert.deepEqual(await db(titles, ids.from), ['Link 1']);
+    assert.ok(await page.locator('#selection-bar').isHidden());
+  });
+
+  test('tag, delete and open several links; Esc cancels', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    const ids = await db(many);
+    await reload();
+    page.answer = '#Read later';
+    await pick(page, 'Link 1');
+    await pick(page, 'Link 2');
+    await page.click('#selection-bar [data-act="tag"]');
+    await page.locator('.bookmark-item', { hasText: 'Link 2' }).getByText('#read').waitFor();
+
+    await pick(page, 'Link 1');
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('#selection-bar').isHidden());
+    assert.equal(await page.locator('.bookmark-item.selected').count(), 0);
+
+    await pick(page, 'Link 3');
+    await pick(page, 'Link 4');
+    await page.click('#selection-bar [data-act="delete"]');
+    await page.locator('.bookmark-item', { hasText: 'Link 4' }).waitFor({ state: 'detached' });
+    assert.deepEqual((await db(DB => DB.bookmarks.getTrashed())).map(b => b.title).sort(), ['Link 3', 'Link 4']);
+    assert.deepEqual(await db(titles, ids.from), ['Link 1', 'Link 2', 'Link 5']);
+
+    const tabs = ctx.pages().length;
+    await pick(page, 'Link 1');
+    await pick(page, 'Link 5');
+    await page.click('#selection-bar [data-act="open"]');
+    await page.waitForTimeout(400);
+    assert.equal(ctx.pages().length, tabs + 2);
+  });
+});

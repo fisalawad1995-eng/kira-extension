@@ -224,6 +224,39 @@
   </div>
 
   <!-- ══════════════════════════════
+       NOTE & TAGS MODAL
+  ══════════════════════════════ -->
+  <div id="details-modal" class="modal hidden">
+    <div class="custom-link-content">
+      <h3>Note &amp; Tags</h3>
+      <div>
+        <label class="modal-label" for="details-note">Note</label>
+        <textarea id="details-note" maxlength="500" rows="4" placeholder="Anything worth remembering about this link…"></textarea>
+      </div>
+      <div>
+        <label class="modal-label" for="details-tags">Tags</label>
+        <input type="text" id="details-tags" maxlength="120" placeholder="#work #docs  or  work, docs" autocomplete="off">
+      </div>
+      <div class="modal-buttons">
+        <button id="btn-save-details" class="btn-purple">Save</button>
+        <button id="btn-cancel-details" class="btn-cancel-red">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════
+       SELECTED LINKS BAR
+  ══════════════════════════════ -->
+  <div id="selection-bar" class="selection-bar hidden" role="toolbar" aria-label="Selected links">
+    <strong id="selection-count"></strong>
+    <button class="btn-outline" data-act="open">Open</button>
+    <select id="selection-move" aria-label="Move to page"></select>
+    <button class="btn-outline" data-act="tag">Add tags</button>
+    <button class="btn-outline" data-act="delete">Delete</button>
+    <button class="btn-outline" data-act="cancel">Cancel</button>
+  </div>
+
+  <!-- ══════════════════════════════
        IMPORT MODAL
   ══════════════════════════════ -->
   <div id="import-modal" class="modal hidden">
