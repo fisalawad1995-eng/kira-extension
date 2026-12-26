@@ -185,6 +185,7 @@
     .details-toggle .chev { transition: transform 0.15s; display: inline-block; }
     .details-toggle.open .chev { transform: rotate(90deg); }
     .details-pane { display: flex; flex-direction: column; gap: 8px; animation: fadeIn 0.14s ease; }
+    .ai-hint { font-size: 11.5px; line-height: 1.45; color: var(--text-2); }
     .tag-preview { display: flex; flex-wrap: wrap; gap: 5px; }
     .tag-pill {
       font-size: 10.5px;
@@ -276,6 +277,8 @@
       transition: background 0.15s;
     }
     .btn-cancel:hover { background: rgba(255,107,107,0.1); }
+    .btn-beside { border-color: rgba(255,255,255,0.15); color: inherit; }
+    .btn-beside:hover { background: rgba(255,255,255,0.08); }
 
     /* Stash */
     .stash-box {
@@ -401,6 +404,8 @@
     <button class="details-toggle" id="details-toggle"><span class="chev">›</span> Add note &amp; tags</button>
     <div class="details-pane hidden" id="details-pane">
       <textarea id="note-input" placeholder="Note (optional)…" maxlength="500"></textarea>
+      <button class="mini-btn ghost" id="btn-summarize" style="align-self:flex-start;padding:6px 12px"></button>
+      <div class="ai-hint hidden" id="ai-hint" aria-live="polite"></div>
       <input class="text-input" id="tags-input" placeholder="#work #docs  or  work, docs" maxlength="120">
       <div class="tag-preview" id="tag-preview"></div>
     </div>
@@ -413,6 +418,7 @@
       </div>
     </div>
 
+    <label class="check-row"><input type="checkbox" id="picture-check"> Keep a small picture of the page</label>
     <label class="check-row"><input type="checkbox" id="close-tab-check"> Close this tab after saving</label>
 
     <div class="actions">
@@ -432,6 +438,8 @@
       </div>
       <label class="check-row"><input type="checkbox" id="stash-close-check"> Close stashed tabs</label>
     </div>
+
+    <button class="btn-cancel btn-beside" id="btn-side-panel">Open Board Tab beside this page</button>
 
     <div class="shortcut-hint">Enter save · Esc cancel · Alt+↑/↓ board · Alt+Shift+S open</div>
   </div>

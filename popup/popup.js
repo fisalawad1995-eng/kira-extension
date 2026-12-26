@@ -1,14 +1,19 @@
 import { init as initDB, DB } from '../db/indexeddb.js';
+import { parseTags } from '../modules/search.js';
+import { takePicture, keepPicture } from '../modules/pictures.js';
+import { aiState, summarizePage, AI_LANGUAGES, AI_UNAVAILABLE, AI_DOWNLOAD } from '../modules/ai.js';
 
 // ─────────────────────────────────────────────
 // Quick Save popup
 // Features: smart board suggestion, inline board/page creation, editable title,
 // cross-board duplicate detection (open / move), note + tags, save & close tab,
-// stash scopes, keyboard flow, and Undo after saving.
+// AI page summary, stash scopes, keyboard flow, and Undo after saving.
 // ─────────────────────────────────────────────
 
 const NEW_OPT = '__new__';
 const UNDO_MS = 3500;
+const NOTE_MAX = 500;
+const SUMMARIZE_LABEL = '✨ Summarize this page';
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,12 +31,15 @@ const els = {
   detailsToggle: $('details-toggle'),
   detailsPane: $('details-pane'),
   noteInput: $('note-input'),
+  btnSummarize: $('btn-summarize'),
+  aiHint: $('ai-hint'),
   tagsInput: $('tags-input'),
   tagPreview: $('tag-preview'),
   dupeWarn: $('dupe-warning'),
   dupeLocations: $('dupe-locations'),
   dupeOpen: $('dupe-open'),
   dupeMove: $('dupe-move'),
+  pictureCheck: $('picture-check'),
   closeTabCheck: $('close-tab-check'),
   btnSave: $('btn-save'),
   btnCancel: $('btn-cancel'),
@@ -54,6 +62,8 @@ const state = {
   lastBoardValue: null,
   lastPageValue: null,
   busy: false,
+  picture: null,        // promise, started before anything can cover the page
+  onSummarizeClick: summarize, // the one button turns into "Stop", then "Undo"
   undoFn: null,         // reverts the last action
   afterFn: null,        // runs when the popup finishes (e.g. close tabs)
   finishTimer: null
@@ -64,15 +74,6 @@ const state = {
 // ─────────────────────────────────────────────
 function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
-}
-
-function parseTags(raw) {
-  return [...new Set(
-    (raw || '')
-      .split(/[\s,]+/)
-      .map(t => t.replace(/^#+/, '').trim().toLowerCase())
-      .filter(Boolean)
-  )].slice(0, 12);
 }
 
 function tabsQuery(q) {
@@ -273,7 +274,7 @@ async function findDupes() {
   const out = [];
   for (const bk of bks) {
     const page = await DB.pages.get(bk.page_id);
-    if (!page) continue;
+    if (!page || page.trashed_at) continue;
     const board = state.boards.find(b => b.id === page.board_id);
     if (!board) continue;
     out.push({ bk, board, page });
@@ -345,6 +346,12 @@ async function undo() {
 // ─────────────────────────────────────────────
 // Actions
 // ─────────────────────────────────────────────
+async function savePicture() {
+  await DB.settings.set('qs_keep_picture', els.pictureCheck.checked);
+  const picture = els.pictureCheck.checked && await state.picture;
+  if (picture) await keepPicture(state.tab.url, picture).catch(() => {}); // the link itself is saved, that matters more
+}
+
 async function save() {
   if (state.busy || els.btnSave.disabled) return;
   const boardId = els.boardSelect.value;
@@ -363,6 +370,7 @@ async function save() {
     tags: parseTags(els.tagsInput.value)
   });
   await rememberTarget(boardId, pageId);
+  await savePicture();
   await DB.settings.set('qs_close_after_save', els.closeTabCheck.checked);
 
   const board = state.boards.find(b => b.id === boardId);
@@ -375,6 +383,63 @@ async function save() {
     () => DB.bookmarks.hardDelete(bk.id),
     closeTab ? () => chrome.tabs.remove(state.tab.id) : null
   );
+}
+
+function setSummarizeButton(label, onClick, hint = '') {
+  els.btnSummarize.textContent = label;
+  state.onSummarizeClick = onClick;
+  els.aiHint.textContent = hint;
+  els.aiHint.classList.toggle('hidden', !hint);
+}
+
+async function readPage() {
+  // shortcut: only the first 6,000 characters are read, send long pages in parts if summaries miss the point
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: state.tab.id },
+    func: () => {
+      const main = document.querySelector('main')?.innerText || '';
+      return (main.length > 200 ? main : document.body.innerText).slice(0, 6000);
+    }
+  });
+  return result.trim();
+}
+
+/** @param {boolean} [mayDownload] the person has been told that a download is needed */
+async function summarize(mayDownload = false) {
+  const canSave = !els.btnSave.disabled;
+  const run = new AbortController();
+  els.btnSave.disabled = true; // or the note would be saved without the summary
+  setSummarizeButton('Stop', () => run.abort(), 'Reading the page…');
+  const done = (hint) => setSummarizeButton(SUMMARIZE_LABEL, summarize, hint);
+
+  try {
+    const text = await readPage().catch(() => '');
+    if (!text) return done('Board Tab cannot read this page.');
+
+    const { languages } = await chrome.i18n.detectLanguage(text);
+    const language = languages[0]?.language.split('-')[0] || 'en';
+    if (!AI_LANGUAGES.includes(language)) {
+      return done("Chrome's AI does not know this page's language yet. It reads English, Spanish, Japanese, German and French.");
+    }
+
+    const ai = await aiState(language);
+    if (ai === 'unavailable') return done(AI_UNAVAILABLE);
+    if (ai !== 'available' && !mayDownload) {
+      return setSummarizeButton('Download and summarize', () => summarize(true), AI_DOWNLOAD);
+    }
+
+    const summary = await summarizePage({ title: els.title.value, text, language }, {
+      signal: run.signal,
+      progress: (message) => { els.aiHint.textContent = message; }
+    });
+    const before = els.noteInput.value;
+    els.noteInput.value = [before.trim(), summary].filter(Boolean).join('\n').slice(0, NOTE_MAX);
+    setSummarizeButton('↶ Undo summary', () => { els.noteInput.value = before; done(); }, 'Written by AI, so check it before you save.');
+  } catch (err) {
+    done(run.signal.aborted ? '' : `The summary did not work: ${err.message}`);
+  } finally {
+    els.btnSave.disabled = !canSave;
+  }
 }
 
 async function moveDupeHere() {
@@ -391,6 +456,7 @@ async function moveDupeHere() {
   bk.updated_at = Date.now();
   await DB.bookmarks.save(bk);
   await rememberTarget(boardId, pageId);
+  await savePicture();
 
   const board = state.boards.find(b => b.id === boardId);
   showSuccess('Moved!', `Now in ${board ? board.title : 'board'} › ${els.pageSelect.selectedOptions[0]?.textContent || ''}`, async () => {
@@ -502,6 +568,7 @@ function onKeyDown(e) {
   try {
     await resolveTab();
     renderHeader();
+    if (!els.btnSave.disabled && state.tab.id != null) state.picture = takePicture(state.tab.id);
     await initDB();
     await applyAccent();
 
@@ -521,6 +588,7 @@ function onKeyDown(e) {
 
     els.closeTabCheck.checked = !!(await DB.settings.get('qs_close_after_save'));
     els.closeTabCheck.disabled = state.tab.id == null;
+    els.pictureCheck.checked = await DB.settings.get('qs_keep_picture') ?? true;
     const savedScope = await DB.settings.get('qs_stash_scope');
     if (savedScope) els.stashScope.value = savedScope;
     els.stashCloseCheck.checked = !!(await DB.settings.get('qs_stash_close'));
@@ -561,6 +629,9 @@ function onKeyDown(e) {
       if (open) els.noteInput.focus();
     });
 
+    setSummarizeButton(SUMMARIZE_LABEL, summarize);
+    els.btnSummarize.addEventListener('click', () => state.onSummarizeClick());
+
     els.tagsInput.addEventListener('input', () => {
       els.tagPreview.innerHTML = '';
       parseTags(els.tagsInput.value).forEach(t => {
@@ -577,6 +648,11 @@ function onKeyDown(e) {
     els.btnSave.addEventListener('click', save);
     els.btnCancel.addEventListener('click', () => window.close());
     els.btnStash.addEventListener('click', stash);
+    if (state.tab.windowId == null) $('btn-side-panel').classList.add('hidden');
+    $('btn-side-panel').addEventListener('click', async () => {
+      await chrome.sidePanel.open({ windowId: state.tab.windowId });
+      window.close();
+    });
     els.undoBtn.addEventListener('click', undo);
     els.doneBtn.addEventListener('click', finish);
     document.addEventListener('keydown', onKeyDown);

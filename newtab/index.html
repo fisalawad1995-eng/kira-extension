@@ -32,6 +32,13 @@
         </svg>
         Board
       </button>
+      <button id="btn-add-card" class="btn" title="Add a to-do list, note, timer or countdown">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="12" y1="5" x2="12" y2="19" />
+          <line x1="5" y1="12" x2="19" y2="12" />
+        </svg>
+        Card
+      </button>
       <button id="btn-stash-tabs" class="btn btn-stash" title="Save all open tabs in this window into a board">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
@@ -65,7 +72,7 @@
             <line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
         </span>
-        <input type="text" id="search-input" class="search-input" placeholder="Search bookmarks…" autocomplete="off"
+        <input type="text" id="search-input" class="search-input" placeholder="Bookmarks…" aria-label="Search bookmarks" autocomplete="off"
           spellcheck="false">
       </div>
 
@@ -76,7 +83,7 @@
             <line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
         </span>
-        <input type="text" id="google-search-input" class="search-input" placeholder="Search Google…" autocomplete="off"
+        <input type="text" id="google-search-input" class="search-input" placeholder="Google…" aria-label="Search Google" autocomplete="off"
           spellcheck="false">
         <div id="google-search-suggestions" class="google-suggestions-panel hidden"></div>
       </div>
@@ -117,6 +124,13 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
           <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+      <button id="btn-guide" class="btn btn-icon" title="Show the tour (?)" aria-label="Show the tour">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-2.9 2.6-2.9 4" />
+          <line x1="12" y1="17.5" x2="12" y2="17.6" />
         </svg>
       </button>
       <button id="btn-open-settings" class="floating-settings-btn" title="Style settings">
@@ -209,18 +223,68 @@
   ══════════════════════════════ -->
   <div id="rename-modal" class="modal hidden">
     <div class="custom-link-content">
-      <h3 id="rename-modal-heading">Rename Item</h3>
+      <h3 id="rename-modal-heading"></h3>
       <div>
-        <div class="modal-label">New Title</div>
-        <input type="text" id="rename-title-input" placeholder="Enter new title..." autocomplete="off">
+        <label class="modal-label" for="rename-title-input" id="rename-label"></label>
+        <input type="text" id="rename-title-input" autocomplete="off">
       </div>
       <div class="modal-buttons" style="display:grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%;">
-        <button id="btn-confirm-rename" class="btn-purple" style="width:100%; justify-content:center;">Save
-          Title</button>
+        <button id="btn-confirm-rename" class="btn-purple" style="width:100%; justify-content:center;">Save</button>
         <button id="btn-cancel-rename" class="btn-cancel-red"
           style="width:100%; justify-content:center;">Cancel</button>
       </div>
     </div>
+  </div>
+
+  <!-- ══════════════════════════════
+       NOTE & TAGS MODAL
+  ══════════════════════════════ -->
+  <div id="details-modal" class="modal hidden">
+    <div class="custom-link-content">
+      <h3>Note &amp; Tags</h3>
+      <div>
+        <label class="modal-label" for="details-note">Note</label>
+        <textarea id="details-note" maxlength="500" rows="4" placeholder="Anything worth remembering about this link…"></textarea>
+      </div>
+      <div>
+        <label class="modal-label" for="details-tags">Tags</label>
+        <input type="text" id="details-tags" maxlength="120" placeholder="#work #docs  or  work, docs" autocomplete="off">
+      </div>
+      <div class="modal-buttons">
+        <button id="btn-save-details" class="btn-purple">Save</button>
+        <button id="btn-cancel-details" class="btn-cancel-red">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════
+       REVIEW MODAL (Ctrl+K tools)
+  ══════════════════════════════ -->
+  <div id="review-modal" class="modal hidden">
+    <div class="custom-link-content" role="dialog" aria-labelledby="review-title" tabindex="-1">
+      <div class="stash-modal-header">
+        <h3 id="review-title"></h3>
+        <button id="btn-review-all" class="scratchpad-mini-btn"></button>
+      </div>
+      <div id="review-hint" class="review-hint" aria-live="polite"></div>
+      <div id="review-list" class="stash-tabs-list review-list"></div>
+      <div class="modal-buttons">
+        <button id="btn-review-apply" class="btn-purple"></button>
+        <button id="btn-review-close" class="btn-cancel-red"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════
+       SELECTED LINKS BAR
+  ══════════════════════════════ -->
+  <div id="selection-bar" class="selection-bar hidden" role="toolbar" aria-label="Selected links">
+    <strong id="selection-count"></strong>
+    <button class="btn-outline" data-act="open">Open</button>
+    <select id="selection-move" aria-label="Move to page"></select>
+    <button class="btn-outline" data-act="tag">Add tags</button>
+    <button class="btn-outline" data-act="delete">Delete</button>
+    <button class="btn-outline" data-act="cancel">Cancel</button>
   </div>
 
   <!-- ══════════════════════════════
@@ -367,6 +431,18 @@
       </div>
     </div>
 
+    <!-- Backup -->
+    <div class="settings-section">
+      <div class="section-header">BACKUP</div>
+      <div class="section-content">
+        <div class="settings-toggle-desc">All boards, links, notes and settings in one file. Chrome's own bookmarks are not included.</div>
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <button class="btn-outline" id="btn-backup" style="flex:1;font-size:12px;padding:6px 12px;">Backup Now</button>
+          <button class="btn-outline" id="btn-restore-backup" style="flex:1;font-size:12px;padding:6px 12px;">Restore Backup</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Wallpapers -->
     <div class="settings-section">
       <div class="section-header" id="wallpapers-accordion-header">
@@ -434,6 +510,10 @@
         <h3>⚡ Stash Open Tabs</h3>
         <button id="btn-stash-select-all" class="scratchpad-mini-btn">Deselect All</button>
       </div>
+      <div class="hidden">
+        <label class="modal-label" for="stash-source">Which Tabs</label>
+        <select id="stash-source"></select>
+      </div>
       <div class="stash-target-selector">
         <label class="stash-radio-label">
           <input type="radio" name="stash-target-type" value="new" checked>
@@ -477,36 +557,6 @@
           <button id="btn-cancel-stash" class="btn-cancel-red"
             style="width:100%; justify-content:center;">Cancel</button>
         </div>
-      </div>
-    </div>
-
-    <!-- ══════════════════════════════
-       ONBOARDING MODAL
-  ══════════════════════════════ -->
-    <div id="onboarding-modal" class="modal hidden">
-      <div class="custom-link-content" style="text-align: center; gap: 20px;">
-        <h2 style="font-size: 24px; margin-bottom: 8px;">Welcome to Board Tab</h2>
-        <div
-          style="text-align: left; background: rgba(0,0,0,0.2); padding: 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1);">
-          <h3 style="margin-bottom: 12px; color: var(--color-accent); font-size: 18px;">Organize Bookmarks</h3>
-          <ul
-            style="list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 15px; color: var(--text-secondary);">
-            <li style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.5" style="color: var(--color-accent);">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg> Create Pages</li>
-            <li style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.5" style="color: var(--color-accent);">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg> Group links into Boards</li>
-            <li style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.5" style="color: var(--color-accent);">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg> Drag & Drop to rearrange</li>
-          </ul>
-        </div>
-        <button id="btn-close-onboarding" class="btn-purple"
-          style="width: 100%; justify-content: center; padding: 12px; font-size: 16px;">Get Started</button>
       </div>
     </div>
 

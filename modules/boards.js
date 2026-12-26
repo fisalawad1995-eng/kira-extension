@@ -6,23 +6,29 @@ import { DB } from '../db/indexeddb.js';
 import { attachBlurReveal } from './privacy.js';
 import { exportBoard, exportPage } from './export.js';
 import { applyBoardWallpaper } from './theme.js';
+import { attachSelect } from './selection.js';
+import { openReview } from './review.js';
+import { offerUndo, trackLinks } from './undo.js';
+import { keepPicture, removePicture } from './pictures.js';
+import { openRemindMenu, linksOpened } from './reminders.js';
 
 // ─────────────────────────────────────────────
 // State
 // ─────────────────────────────────────────────
+const _openPages = new Map(); // board id → page shown, so a re-render keeps it
 export let bookmarkDragState = null;
 export let columnDragState = null;
 
 // ─────────────────────────────────────────────
 // Favicon helper (reused from original)
 // ─────────────────────────────────────────────
-export function getFaviconUrl(url) {
+export function getFaviconUrl(url, size = 32) {
   try {
     const parsed = new URL(url);
     if (chrome?.runtime?.id) {
-      return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`;
+      return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=${size}`;
     }
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=32`;
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=${size}`;
   } catch { return ''; }
 }
 
@@ -67,17 +73,17 @@ function _buildMonogramSvgDataUrl(url) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-export function createFaviconImg(url, className = 'favicon-img') {
+export function createFaviconImg(url, className = 'favicon-img', size = 32) {
   const img = document.createElement('img');
   img.className = className;
   img.alt = '';
 
   let hostname = '';
   try { hostname = new URL(url).hostname; } catch { }
-  const fallbackSrc = hostname ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=32` : '';
+  const fallbackSrc = hostname ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=${size}` : '';
   const monogramSrc = _buildMonogramSvgDataUrl(url);
 
-  const primarySrc = getFaviconUrl(url);
+  const primarySrc = getFaviconUrl(url, size);
   img.src = primarySrc || fallbackSrc || monogramSrc;
 
   img.addEventListener('error', function errorHandler() {
@@ -143,6 +149,7 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   column.dataset.folderId = folderId;
   _attachCanvasDrag(column, folderId);
   attachBlurReveal(column);
+  column.classList.toggle('view-pictures', !!handlers.pictures);
 
   if (handlers.accentColor) {
     applyColumnAccent(column, handlers.accentColor);
@@ -153,9 +160,12 @@ export function buildFolderColumn(title, folderId, items, handlers) {
     onOpenAll: (e) => handlers.onOpenAll(e?.shiftKey),
     onMore: (e, btn) => _showColumnMenu(e, btn, {
       onOpenAll: () => handlers.onOpenAll(false),
+      onOpenGroup: () => _openAsGroup(items.map(i => i.url), title),
       onRename: handlers.onRename,
+      onToggleView: handlers.onToggleView,
+      asPictures: !!handlers.pictures,
       onDelete: handlers.onDelete,
-      deleteLabel: 'Delete Folder',
+      deleteLabel: 'Hide Folder',
       onExportBoard: null, // folders don't support JSON export
       currentAccent: handlers.accentColor || null,
       onSelectAccent: async (hex) => {
@@ -172,9 +182,12 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   _attachListDropZone(list, column, { type: 'folder', folderId }, handlers.onReorder);
 
   items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
-    itemType: 'folder', itemId: item.id, folderId,
-    onDelete: () => {
-      if (confirm('Remove?')) chrome.bookmarks.remove(item.id, handlers.onRefresh);
+    itemType: 'folder', itemId: item.id, folderId, pictures: handlers.pictures, onRefresh: handlers.onRefresh,
+    onDelete: async () => {
+      const [{ parentId, index, url }] = await chrome.bookmarks.get(item.id);
+      await chrome.bookmarks.remove(item.id);
+      offerUndo(`"${item.title}" deleted from Chrome`, () => chrome.bookmarks.create({ parentId, index, title: item.title, url }));
+      handlers.onRefresh();
     },
     onRename: (newTitle) => new Promise(resolve => {
       chrome.bookmarks.update(item.id, { title: newTitle }, () => {
@@ -191,6 +204,24 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   return column;
 }
 
+/** A column for a live card: the header, dragging and resizing of a board around an empty body. */
+export function buildCardColumn(cardId, getMenu) {
+  const column = document.createElement('div');
+  column.className = 'board-column live-card';
+  column.dataset.columnType = 'card';
+  column.dataset.cardId = cardId;
+  _attachCanvasDrag(column, cardId);
+  attachBlurReveal(column);
+  column.appendChild(_buildHeader('', { onMore: (e, btn) => _showColumnMenu(e, btn, getMenu()) }));
+  const body = document.createElement('div');
+  body.className = 'card-body';
+  column.appendChild(body);
+  _attachResize(column, cardId);
+  return column;
+}
+
+export const columnId = (column) => column.dataset.boardId || column.dataset.folderId || column.dataset.cardId;
+
 // ─────────────────────────────────────────────
 // Build Custom Board Column with Page Tabs
 // ─────────────────────────────────────────────
@@ -201,14 +232,18 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
   column.dataset.boardId = board.id;
   _attachCanvasDrag(column, board.id);
   attachBlurReveal(column);
+  column.classList.toggle('view-pictures', !!handlers.pictures);
 
   // Apply per-board color accent if set
   if (board.accent_color) {
     applyColumnAccent(column, board.accent_color);
   }
 
+  const remembered = _openPages.get(board.id);
+  const openPageId = pages.some(p => p.id === remembered) ? remembered : pages[0]?.id;
+
   const header = _buildHeader(board.title, {
-    onAdd: () => handlers.onAddBookmark(board.id),
+    onAdd: () => handlers.onAddBookmark(board.id, column.querySelector('.bookmark-list.active-page')?.dataset.pageId),
     onOpenAll: (e) => {
       const activeList = column.querySelector('.bookmark-list.active-page');
       if (activeList) _openAllInList(activeList, e?.shiftKey);
@@ -218,8 +253,14 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
         const activeList = column.querySelector('.bookmark-list.active-page');
         if (activeList) _openAllInList(activeList, false);
       },
+      onOpenGroup: () => {
+        const page = pages.find(p => p.id === _openPages.get(board.id)) || pages[0];
+        if (page) _openAsGroup(bookmarksByPage[page.id].map(b => b.url), pages.length > 1 ? `${board.title} › ${page.title}` : board.title);
+      },
       onRename: () => handlers.onRenameBoard(board.id, board.title),
-      onDelete: () => handlers.onDeleteBoard(board.id),
+      onToggleView: () => handlers.onToggleView(board),
+      asPictures: !!handlers.pictures,
+      onDelete: () => handlers.onDeleteBoard(board.id, board.title),
       onExportBoard: () => exportBoard(board.id),
       onAddPage: () => handlers.onAddPage(board.id),
       onImportJson: () => handlers.onImportJson(),
@@ -237,9 +278,9 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
   const tabBar = document.createElement('div');
   tabBar.className = 'page-tab-bar';
 
-  pages.forEach((page, idx) => {
+  pages.forEach((page) => {
     const tab = document.createElement('button');
-    tab.className = 'page-tab' + (idx === 0 ? ' active' : '');
+    tab.className = 'page-tab' + (page.id === openPageId ? ' active' : '');
     tab.dataset.pageId = page.id;
     tab.innerHTML = `<span class="page-tab-label">${_esc(page.title)}</span>`;
     tab.addEventListener('click', () => _activateTab(column, page.id));
@@ -262,18 +303,20 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
   tabBar.appendChild(addPageBtn);
   column.appendChild(tabBar);
 
-  // Page content (one bookmark-list per page, only first is visible)
-  pages.forEach((page, idx) => {
+  // Page content (one bookmark-list per page, only the open one is visible)
+  pages.forEach((page) => {
     const list = document.createElement('div');
-    list.className = 'bookmark-list' + (idx === 0 ? ' active-page' : ' hidden-page');
+    list.className = 'bookmark-list' + (page.id === openPageId ? ' active-page' : ' hidden-page');
     list.dataset.pageId = page.id;
     _attachListDropZone(list, column, { type: 'custom', boardId: board.id, pageId: page.id }, handlers.onReorder);
 
     const items = bookmarksByPage[page.id] || [];
     items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
       itemType: 'custom', itemId: item.id, boardId: board.id, pageId: page.id,
+      note: item.description, tags: item.tags, pictures: handlers.pictures, onRefresh: handlers.onRefresh,
+      onEditDetails: () => handlers.onEditDetails(item.id),
       onDelete: async () => {
-        await DB.bookmarks.softDelete(item.id);
+        await trackLinks(`"${item.title}" moved to Trash`, [item.id], () => DB.bookmarks.softDelete(item.id));
         handlers.onRefresh();
       },
       onRename: async (newTitle) => {
@@ -306,6 +349,7 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
 }
 
 function _activateTab(columnEl, pageId) {
+  _openPages.set(columnEl.dataset.boardId, pageId);
   columnEl.querySelectorAll('.page-tab').forEach(t => {
     t.classList.toggle('active', t.dataset.pageId === pageId);
   });
@@ -333,18 +377,47 @@ export function buildBookmarkRow(title, url, opts) {
   link.href = url;
   link.target = '_blank';
 
-  const faviconImg = createFaviconImg(url, 'favicon-img');
+  const picture = opts.pictures?.get(url);
   const titleSpan = document.createElement('span');
   titleSpan.className = 'bookmark-title';
   titleSpan.textContent = title || url;
   titleSpan.title = title || url;
 
-  link.appendChild(faviconImg);
-  link.appendChild(titleSpan);
+  const text = document.createElement('div');
+  text.className = 'bookmark-text';
+  text.appendChild(titleSpan);
+  if (opts.note || opts.tags?.length) {
+    const meta = document.createElement('div');
+    meta.className = 'bookmark-meta';
+    meta.title = opts.note || '';
+    (opts.tags || []).forEach(tag => {
+      const pill = document.createElement('span');
+      pill.className = 'bookmark-tag';
+      pill.textContent = '#' + tag;
+      meta.appendChild(pill);
+    });
+    meta.append(opts.note || '');
+    text.appendChild(meta);
+  }
 
+  if (opts.pictures) {
+    const frame = document.createElement('div');
+    frame.className = 'bookmark-picture' + (picture ? '' : ' is-icon');
+    const img = picture ? document.createElement('img') : createFaviconImg(url, '', 64);
+    if (picture) img.src = picture;
+    img.alt = '';
+    img.draggable = false; // or the picture is dragged instead of the link
+    frame.append(img);
+    link.appendChild(frame);
+  } else {
+    link.appendChild(createFaviconImg(url));
+  }
+  link.appendChild(text);
+
+  const deleteLabel = opts.itemType === 'folder' ? 'Delete from Chrome' : 'Move to Trash';
   const actions = document.createElement('div');
   actions.className = 'item-actions';
-  actions.innerHTML = `${opts.onRename ? '<button class="item-action-btn rename" title="Rename">✎</button>' : ''}<button class="item-action-btn delete" title="Move to Trash">✖</button>`;
+  actions.innerHTML = `${opts.onRename ? '<button class="item-action-btn rename" title="Rename">✎</button>' : ''}<button class="item-action-btn delete" title="${deleteLabel}">✖</button>`;
   actions.querySelector('.delete').addEventListener('click', (e) => {
     e.preventDefault();
     opts.onDelete();
@@ -413,10 +486,11 @@ export function buildBookmarkRow(title, url, opts) {
 
   wrapper.appendChild(link);
   wrapper.appendChild(actions);
+  if (opts.itemType === 'custom') attachSelect(wrapper, opts.itemId);
 
   wrapper.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    _showBookmarkRowMenu(e, { title, url, opts, onRename: opts.onRename ? startRename : null });
+    _showBookmarkRowMenu(e, { title, url, opts, deleteLabel, picture, onRename: opts.onRename ? startRename : null });
   });
 
   wrapper.addEventListener('dragstart', (e) => {
@@ -596,7 +670,7 @@ function _attachCanvasDrag(column, identifier) {
 
       if (!isClick) {
         // Save new order
-        const newOrder = [...workspace.querySelectorAll('.board-column')].map(col => col.dataset.folderId || col.dataset.boardId);
+        const newOrder = [...workspace.querySelectorAll('.board-column')].map(columnId);
         await saveColumnOrder(newOrder);
       }
     }
@@ -675,7 +749,7 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
     columnEl.classList.add('drop-target');
 
     _clearItemDropIndicators();
-    const afterEl = _getDragAfterItem(listEl, e.clientY);
+    const afterEl = _getDragAfterItem(listEl, e.clientX, e.clientY);
     if (afterEl) {
       afterEl.classList.add('drag-over-top');
     } else {
@@ -696,7 +770,7 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
     columnEl.classList.remove('drop-target');
     _clearItemDropIndicators();
 
-    const afterEl = _getDragAfterItem(listEl, e.clientY);
+    const afterEl = _getDragAfterItem(listEl, e.clientX, e.clientY);
     const siblings = [...listEl.querySelectorAll('.bookmark-item:not(.dragging)')];
     const dropIndex = afterEl ? siblings.indexOf(afterEl) : siblings.length;
 
@@ -735,8 +809,15 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
     const source = { ...bookmarkDragState };
     bookmarkDragState = null;
 
+    const said = `"${source.title || source.url}" moved`;
     if (source.itemType === 'folder' && target.type === 'folder') {
-      await new Promise(r => chrome.bookmarks.move(source.itemId, { parentId: target.folderId, index: dropIndex }, r));
+      const [{ parentId, index }] = await chrome.bookmarks.get(source.itemId);
+      await chrome.bookmarks.move(source.itemId, { parentId: target.folderId, index: dropIndex });
+      offerUndo(said, async () => {
+        const [now] = await chrome.bookmarks.get(source.itemId);
+        // Chrome counts the bookmark itself when it moves down inside its own folder
+        await chrome.bookmarks.move(source.itemId, { parentId, index: now.parentId === parentId && now.index < index ? index + 1 : index });
+      });
     } else if (source.itemType === 'folder' && target.type === 'custom') {
       await DB.bookmarks.create(target.pageId, { url: source.url, title: source.title });
     } else if (source.itemType === 'custom' && target.type === 'custom') {
@@ -744,31 +825,29 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
       const filtered = existingInPage.filter(b => b.id !== source.itemId);
       const draggedBk = await DB.bookmarks.get(source.itemId);
       if (draggedBk) {
-        draggedBk.page_id = target.pageId;
         const clampedIndex = Math.max(0, Math.min(dropIndex, filtered.length));
         filtered.splice(clampedIndex, 0, draggedBk);
-        for (let i = 0; i < filtered.length; i++) {
-          filtered[i].order = i;
-          await DB.bookmarks.save(filtered[i]);
-        }
+        const ids = filtered.map(b => b.id);
+        await trackLinks(said, ids, () => DB.bookmarks.updateMany(ids, (bk, i) => { bk.page_id = target.pageId; bk.order = i; }));
       }
     } else if (source.itemType === 'custom' && target.type === 'folder') {
-      await new Promise(r => chrome.bookmarks.create({ parentId: target.folderId, title: source.title, url: source.url }, r));
+      const copy = await chrome.bookmarks.create({ parentId: target.folderId, title: source.title, url: source.url });
       await DB.bookmarks.softDelete(source.itemId);
+      offerUndo(said, async () => { await DB.bookmarks.restore(source.itemId); await chrome.bookmarks.remove(copy.id); });
     }
 
     if (onReorder) onReorder();
   });
 }
 
-function _getDragAfterItem(container, y) {
-  const items = [...container.querySelectorAll('.bookmark-item:not(.dragging)')];
-  return items.reduce((closest, child) => {
+function _getDragAfterItem(container, x, y) {
+  const sideBySide = !!container.closest('.view-pictures');
+  return [...container.querySelectorAll('.bookmark-item:not(.dragging)')].find(child => {
     const box = child.getBoundingClientRect();
-    const offset = y - box.top - box.height / 2;
-    if (offset < 0 && offset > closest.offset) return { offset, element: child };
-    return closest;
-  }, { offset: Number.NEGATIVE_INFINITY }).element;
+    return sideBySide
+      ? y < box.top || (y < box.bottom && x < box.left + box.width / 2)
+      : y < box.top + box.height / 2;
+  });
 }
 
 // ─────────────────────────────────────────────
@@ -803,12 +882,14 @@ function _buildHeader(title, actions) {
     actionsEl.appendChild(openAllBtn);
   }
 
-  const addBtn = document.createElement('button');
-  addBtn.className = 'board-header-btn';
-  addBtn.title = 'Add bookmark';
-  addBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
-  addBtn.addEventListener('click', (e) => { e.stopPropagation(); actions.onAdd(); });
-  actionsEl.appendChild(addBtn);
+  if (actions.onAdd) {
+    const addBtn = document.createElement('button');
+    addBtn.className = 'board-header-btn';
+    addBtn.title = 'Add bookmark';
+    addBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+    addBtn.addEventListener('click', (e) => { e.stopPropagation(); actions.onAdd(); });
+    actionsEl.appendChild(addBtn);
+  }
 
   const moreBtn = document.createElement('button');
   moreBtn.className = 'board-header-btn';
@@ -824,6 +905,24 @@ function _buildHeader(title, actions) {
 // ─────────────────────────────────────────────
 // Context Menus
 // ─────────────────────────────────────────────
+
+/** A plain menu at a point of the window. */
+export function openMenu(x, y, items) {
+  _closeAnyOpenMenu();
+  const menu = document.createElement('div');
+  menu.className = 'context-menu';
+  menu.append(...items.map(({ label, fn }) => {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.addEventListener('click', () => { _closeAnyOpenMenu(); fn(); });
+    return btn;
+  }));
+  document.body.appendChild(menu);
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+  setTimeout(() => document.addEventListener('click', _closeAnyOpenMenu, { once: true }), 0);
+}
+
 function _showColumnMenu(e, anchorBtn, handlers) {
   _closeAnyOpenMenu();
   const rect = anchorBtn.getBoundingClientRect();
@@ -834,7 +933,9 @@ function _showColumnMenu(e, anchorBtn, handlers) {
 
   const items = [
     { icon: _iconOpenAll, label: 'Open All Links', fn: handlers.onOpenAll },
-    { icon: _iconEdit, label: 'Rename Board', fn: handlers.onRename },
+    { icon: _iconOpenAll, label: 'Open as Tab Group', fn: handlers.onOpenGroup },
+    { icon: _iconEdit, label: 'Rename', fn: handlers.onRename },
+    { icon: _iconWallpaper, label: handlers.asPictures ? 'Show as List' : 'Show as Pictures', fn: handlers.onToggleView },
     { icon: _iconPage, label: 'Add Page', fn: handlers.onAddPage },
     { icon: _iconExport, label: 'Export as JSON', fn: handlers.onExportBoard },
     { icon: _iconImport, label: 'Import JSON', fn: handlers.onImportJson },
@@ -912,14 +1013,7 @@ function _showPageTabMenu(e, page, boardId, handlers) {
 
   const rename = document.createElement('button');
   rename.innerHTML = _iconEdit + 'Rename Page';
-  rename.addEventListener('click', async () => {
-    _closeAnyOpenMenu();
-    const newTitle = prompt('Rename page:', page.title);
-    if (newTitle && newTitle.trim()) {
-      const p = await DB.pages.get(page.id);
-      if (p) { p.title = newTitle.trim(); await DB.pages.save(p); handlers.onRefresh(); }
-    }
-  });
+  rename.addEventListener('click', () => { _closeAnyOpenMenu(); handlers.onRenamePage(page.id, page.title); });
   menu.appendChild(rename);
 
   const expBtn = document.createElement('button');
@@ -931,11 +1025,11 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   const del = document.createElement('button');
   del.className = 'danger';
   del.innerHTML = _iconDelete + 'Delete Page';
-  del.addEventListener('click', () => {
+  del.addEventListener('click', async () => {
     _closeAnyOpenMenu();
-    if (confirm('Delete this page and all its bookmarks?')) {
-      DB.pages.delete(page.id).then(() => handlers.onRefresh());
-    }
+    await DB.pages.softDelete(page.id);
+    offerUndo(`Page "${page.title}" moved to Trash`, () => DB.pages.restore(page.id));
+    handlers.onRefresh();
   });
   menu.appendChild(del);
 
@@ -943,7 +1037,7 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   setTimeout(() => document.addEventListener('click', _closeAnyOpenMenu, { once: true }), 0);
 }
 
-function _showBookmarkRowMenu(e, { title, url, opts, onRename }) {
+function _showBookmarkRowMenu(e, { title, url, opts, deleteLabel, picture, onRename }) {
   _closeAnyOpenMenu();
   const menu = document.createElement('div');
   menu.className = 'context-menu';
@@ -959,6 +1053,18 @@ function _showBookmarkRowMenu(e, { title, url, opts, onRename }) {
     });
     menu.appendChild(renameBtn);
   }
+
+  if (opts.onEditDetails) {
+    const detailsBtn = document.createElement('button');
+    detailsBtn.innerHTML = _iconPage + ' Edit note &amp; tags';
+    detailsBtn.addEventListener('click', () => { _closeAnyOpenMenu(); opts.onEditDetails(); });
+    menu.appendChild(detailsBtn);
+  }
+
+  const remindBtn = document.createElement('button');
+  remindBtn.innerHTML = _iconBell + ' Remind Me…';
+  remindBtn.addEventListener('click', () => openRemindMenu(e.clientX, e.clientY, { id: opts.itemId, title }));
+  menu.appendChild(remindBtn);
 
   const copyBtn = document.createElement('button');
   copyBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> Copy Link`;
@@ -976,11 +1082,23 @@ function _showBookmarkRowMenu(e, { title, url, opts, onRename }) {
   });
   menu.appendChild(incogBtn);
 
+  if (picture) {
+    const picBtn = document.createElement('button');
+    picBtn.innerHTML = _iconWallpaper + ' Remove Picture';
+    picBtn.addEventListener('click', async () => {
+      _closeAnyOpenMenu();
+      await removePicture(url);
+      offerUndo('Picture removed', () => keepPicture(url, picture));
+      opts.onRefresh();
+    });
+    menu.appendChild(picBtn);
+  }
+
   menu.appendChild(document.createElement('hr'));
 
   const delBtn = document.createElement('button');
   delBtn.className = 'danger';
-  delBtn.innerHTML = _iconDelete + ' Move to Trash';
+  delBtn.innerHTML = _iconDelete + ' ' + deleteLabel;
   delBtn.addEventListener('click', () => {
     _closeAnyOpenMenu();
     opts.onDelete();
@@ -994,16 +1112,41 @@ function _showBookmarkRowMenu(e, { title, url, opts, onRename }) {
 export function closeAnyOpenMenu() { _closeAnyOpenMenu(); }
 function _closeAnyOpenMenu() { document.querySelectorAll('.context-menu').forEach(m => m.remove()); }
 
+/** Every page, grouped by board, for a select that asks where to put something. */
+export async function pageOptions() {
+  return Promise.all((await DB.boards.getAll()).map(async board => {
+    const group = document.createElement('optgroup');
+    group.label = board.title;
+    group.append(...(await DB.pages.getForBoard(board.id)).map(page => new Option(page.title, page.id)));
+    return group;
+  }));
+}
+
 function _openAllInList(listEl, inNewWindow = false) {
-  const links = [...listEl.querySelectorAll('.bookmark-link-content')];
-  if (!links.length) return;
-  if (links.length > 8 && !confirm(`Open ${links.length} tabs?`)) return;
-  const urls = links.map(a => a.href).filter(Boolean);
-  if (inNewWindow) {
-    chrome.windows.create({ url: urls });
-  } else {
-    urls.forEach(url => chrome.tabs.create({ url, active: false }));
-  }
+  openLinks([...listEl.querySelectorAll('.bookmark-link-content')].map(a => a.href), inNewWindow);
+}
+
+export function openLinks(urls, inNewWindow = false) {
+  _askWhenMany(urls, (urls) => {
+    if (inNewWindow) chrome.windows.create({ url: urls });
+    else urls.forEach(url => chrome.tabs.create({ url, active: false }));
+  });
+}
+
+/** Open links as one named Chrome tab group. */
+function _openAsGroup(urls, title) {
+  _askWhenMany(urls, async (urls) => {
+    const opened = await Promise.allSettled(urls.map(url => chrome.tabs.create({ url, active: false })));
+    const tabIds = opened.filter(o => o.value).map(o => o.value.id); // Chrome refuses some addresses
+    if (tabIds.length) await chrome.tabGroups.update(await chrome.tabs.group({ tabIds }), { title });
+  });
+}
+
+function _askWhenMany(all, openAll) {
+  const urls = all.filter(Boolean);
+  const open = () => { linksOpened(urls); return openAll(urls); };
+  if (urls.length > 8) openReview({ title: `Open ${urls.length} tabs?`, hint: 'Many tabs at once can slow the computer down.', applyLabel: 'Open Them', onApply: open });
+  else if (urls.length) open();
 }
 
 // ─────────────────────────────────────────────
@@ -1019,6 +1162,7 @@ function _buildEmptyState(msg) {
 // ─────────────────────────────────────────────
 // SVG icon snippets
 // ─────────────────────────────────────────────
+const _iconBell = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>`;
 const _iconOpenAll = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
 const _iconEdit = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>`;
 const _iconDelete = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
@@ -1098,6 +1242,38 @@ function _attachResize(column, identifier) {
 }
 
 // ─────────────────────────────────────────────
+// First free spot on the canvas for boards that have no saved place yet
+// ─────────────────────────────────────────────
+export async function placeNewBoards(workspace, positions) {
+  const GAP = 20;
+  const START = 40;
+  const snap = (n) => Math.ceil(n / GAP) * GAP;
+  const cols = [...workspace.querySelectorAll('.board-column')];
+  const rectOf = (col) => ({ x: col.offsetLeft, y: col.offsetTop, w: col.offsetWidth, h: col.offsetHeight });
+  const isPlaced = (col) => typeof positions[columnId(col)]?.x === 'number';
+
+  const taken = cols.filter(isPlaced).map(rectOf);
+  const fresh = cols.filter(col => !isPlaced(col));
+  if (!fresh.length) return;
+
+  for (const col of fresh) {
+    const { w, h } = rectOf(col);
+    const isFree = (x, y) => !taken.some(r => x < r.x + r.w + GAP && x + w + GAP > r.x && y < r.y + r.h + GAP && y + h + GAP > r.y);
+    const ascending = (list) => [...new Set(list)].sort((a, b) => a - b);
+    const xs = ascending([START, ...taken.map(r => snap(r.x + r.w + GAP))]).filter(x => x === START || x + w <= workspace.clientWidth);
+    const ys = ascending([START, ...taken.map(r => snap(r.y + r.h + GAP))]);
+    const y = ys.find(y => xs.some(x => isFree(x, y))); // below every board is always free
+    const x = xs.find(x => isFree(x, y));
+
+    col.style.left = `${x}px`;
+    col.style.top = `${y}px`;
+    taken.push({ x, y, w, h });
+    positions[columnId(col)] = { ...positions[columnId(col)], x, y, zIndex: 100 };
+  }
+  await DB.settings.set('board_positions', positions);
+}
+
+// ─────────────────────────────────────────────
 // Tidy Up / Auto-Align Free Canvas
 // ─────────────────────────────────────────────
 export async function tidyUpCanvas(workspace) {
@@ -1113,7 +1289,8 @@ export async function tidyUpCanvas(workspace) {
     return parseInt(a.style.left || '0', 10) - parseInt(b.style.left || '0', 10);
   });
 
-  const positions = await loadBoardPositions();
+  const before = await loadBoardPositions();
+  const positions = { ...before };
   const PAD_X = 40;
   const PAD_Y = 24;
   const GAP_X = 24;
@@ -1126,7 +1303,7 @@ export async function tidyUpCanvas(workspace) {
   let zCounter = 101;
 
   cols.forEach(col => {
-    const id = col.dataset.boardId || col.dataset.folderId;
+    const id = columnId(col);
     const rect = col.getBoundingClientRect();
     const w = rect.width || 300;
     const h = rect.height || 260;
@@ -1165,5 +1342,6 @@ export async function tidyUpCanvas(workspace) {
 
   setMaxZIndex(zCounter);
   await DB.settings.set('board_positions', positions);
+  offerUndo('Tidied up', () => DB.settings.set('board_positions', before));
   workspace.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
 }

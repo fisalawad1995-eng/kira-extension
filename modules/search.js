@@ -1,20 +1,25 @@
 // Board Tab — Smart Search Module
 // Builds an in-memory index; zero IndexedDB reads per keystroke.
 
+import { DB } from '../db/indexeddb.js';
+
 let _searchIndex = []; // flat array of indexable entries
+
+/** "#Work, later" → ["work", "later"] */
+export function parseTags(raw) {
+  return [...new Set(
+    (raw || '')
+      .split(/[\s,]+/)
+      .map(t => t.replace(/^#+/, '').trim().toLowerCase())
+      .filter(Boolean)
+  )].slice(0, 12);
+}
 
 // ─────────────────────────────────────────────
 // Build / refresh index
 // ─────────────────────────────────────────────
 
-/**
- * Rebuild the full search index from active bookmarks.
- * Call after any data change that could affect search results.
- * @param {Array} bookmarks - all active (non-trashed) bookmark objects
- * @param {Object} pageMap  - { [page_id]: { title, board_id } }
- * @param {Object} boardMap - { [board_id]: { title } }
- */
-export function buildSearchIndex(items) {
+function buildSearchIndex(items) {
   _searchIndex = (items || []).map(bk => ({
     id: bk.id,
     page_id: bk.page_id,
@@ -22,6 +27,7 @@ export function buildSearchIndex(items) {
     title_lower: (bk.title || '').toLowerCase(),
     url_lower: (bk.url || '').toLowerCase(),
     tags_lower: (bk.tags || []).join(' ').toLowerCase(),
+    note_lower: (bk.description || '').toLowerCase(),
     page_title_lower: (bk.page_title || '').toLowerCase(),
     board_title_lower: (bk.board_title || '').toLowerCase(),
     // original refs for display
@@ -33,6 +39,92 @@ export function buildSearchIndex(items) {
     tags: bk.tags || []
   }));
 }
+
+/** Read every board and Chrome folder again. Call after any change that could affect search results. */
+export async function refreshSearchIndex() {
+  const customBookmarks = await DB.bookmarks.getAllActive();
+  const nativeFolders = await getNativeFolders();
+  const { pageMap, boardMap } = await _buildMaps();
+
+  const formattedCustom = customBookmarks.map(bk => ({
+    id: bk.id,
+    page_id: bk.page_id,
+    board_id: pageMap[bk.page_id]?.board_id ?? '',
+    title: bk.title,
+    url: bk.url,
+    favicon: bk.favicon || '',
+    board_title: boardMap[pageMap[bk.page_id]?.board_id]?.title || 'Board',
+    page_title: pageMap[bk.page_id]?.title || 'Page',
+    tags: bk.tags || [],
+    description: bk.description || ''
+  }));
+
+  const formattedNative = [];
+  function recurseNative(folders, parentTitle) {
+    for (const folder of folders) {
+      const folderTitle = folder.title || parentTitle || 'Bookmarks';
+      (folder.children || []).forEach(child => {
+        if (child.url) {
+          formattedNative.push({
+            id: child.id,
+            page_id: folder.id,
+            board_id: folder.id,
+            title: child.title || child.url,
+            url: child.url,
+            favicon: '',
+            board_title: folderTitle,
+            page_title: 'Folder',
+            tags: []
+          });
+        } else if (child.children) {
+          recurseNative([child], folderTitle);
+        }
+      });
+    }
+  }
+  recurseNative(nativeFolders, '');
+
+  buildSearchIndex([...formattedCustom, ...formattedNative]);
+}
+
+async function _buildMaps() {
+  const boards = await DB.boards.getAll();
+  const boardMap = {};
+  boards.forEach(b => { boardMap[b.id] = { title: b.title }; });
+
+  const pageMap = {};
+  for (const board of boards) {
+    const pages = await DB.pages.getForBoard(board.id);
+    pages.forEach(p => { pageMap[p.id] = { title: p.title, board_id: board.id }; });
+  }
+  return { pageMap, boardMap };
+}
+
+/** The Chrome bookmark folders shown as boards. */
+export async function getNativeFolders() {
+  const [hiddenFolders, showEmpty] = await Promise.all([
+    DB.settings.get('hidden_folders').then(res => res || []),
+    DB.settings.get('show_empty_folders').then(res => res || false)
+  ]);
+
+  return new Promise(resolve => {
+    chrome.bookmarks.getTree(tree => {
+      if (!tree || !tree[0]) { resolve([]); return; }
+      const rootFolders = tree[0].children || [];
+      const filtered = rootFolders.filter(f => {
+        if (!f.children) return false;
+        if (hiddenFolders.includes(f.id)) return false;
+        const hasBookmarks = f.children.some(c => c.url);
+        if (!hasBookmarks && !showEmpty) return false;
+        return true;
+      });
+      resolve(filtered);
+    });
+  });
+}
+
+/** Every link that can be found, as { id, title, url, board_title, page_title, … }. */
+export const indexedLinks = () => _searchIndex;
 
 /**
  * Search the in-memory index. Pure function — no async.
@@ -70,6 +162,7 @@ function _scoreEntry(entry, q, exact) {
     if (entry.title_lower.includes(q)) score += 3;
     if (entry.tags_lower.includes(q)) score += 2;
     if (entry.url_lower.includes(q)) score += 1;
+    if (entry.note_lower.includes(q)) score += 1;
   } else {
     // token-overlap fuzzy: every query token must appear somewhere
     const tokens = q.split(/\s+/).filter(Boolean);
@@ -85,6 +178,7 @@ function _scoreEntry(entry, q, exact) {
     else if (tagMatches > 0) score += tagMatches;
 
     if (urlMatches === tokens.length) score += urlMatches;
+    if (tokens.every(t => entry.note_lower.includes(t))) score += tokens.length;
   }
 
   return score;

@@ -8,6 +8,11 @@
 import { DB } from '../db/indexeddb.js';
 import { createFaviconImg, getFaviconUrl, maxZIndex, setMaxZIndex } from './boards.js';
 import { search } from './search.js';
+import { askText } from './review.js';
+import { linksOpened } from './reminders.js';
+import { aiState } from './ai.js';
+import { CARD_TYPES, addCard, drawTodos, newTodo } from './cards.js';
+import { say, offerUndo } from './undo.js';
 
 // ─────────────────────────────────────────────
 // 1. AMBIENT CLOCK & GREETING
@@ -126,11 +131,13 @@ export async function initWeatherWidget() {
 
   badge.addEventListener('click', async () => {
     const savedLoc = (await DB.settings.get('weather_location')) || { name: 'Baghdad' };
-    const cityInput = prompt('Enter city name for live weather (e.g. Baghdad, London, Dubai, New York):', savedLoc.name || '');
-    if (!cityInput || !cityInput.trim()) return;
+    askText({ title: 'Live Weather', label: 'City', value: savedLoc.name || '', placeholder: 'e.g. Baghdad, London, Dubai, New York', onSave: setCity });
+  });
+
+  const setCity = async (cityInput) => {
     badge.innerHTML = `<span class="weather-icon">⏳</span><span class="weather-temp">Locating…</span>`;
     try {
-      const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityInput.trim())}&count=1&language=en&format=json`);
+      const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityInput)}&count=1&language=en&format=json`);
       const geoData = await geoRes.json();
       if (geoData.results && geoData.results.length > 0) {
         const loc = geoData.results[0];
@@ -143,14 +150,14 @@ export async function initWeatherWidget() {
         await DB.settings.set('weather_cache', null);
         await _loadAndRenderWeather(badge, true);
       } else {
-        alert(`Could not find city "${cityInput}".`);
+        say(`Could not find the city "${cityInput}".`);
         await _loadAndRenderWeather(badge, false);
       }
     } catch (err) {
       console.error('Weather geocoding error:', err);
       await _loadAndRenderWeather(badge, false);
     }
-  });
+  };
 
   if (isVisible) {
     await _loadAndRenderWeather(badge, false);
@@ -283,9 +290,10 @@ export async function initScratchpadWidget() {
   await switchTab(state.activeTab || 'notes');
 
   // Notes logic
+  let updateStats;
   if (textarea) {
     textarea.value = savedText;
-    const updateStats = () => {
+    updateStats = () => {
       const len = textarea.value.length;
       const words = textarea.value.trim() ? textarea.value.trim().split(/\s+/).length : 0;
       if (charCount) charCount.textContent = `${words} words · ${len} chars`;
@@ -314,84 +322,52 @@ export async function initScratchpadWidget() {
   if (btnClearNotes && textarea) {
     btnClearNotes.addEventListener('click', async () => {
       if (!textarea.value) return;
-      if (confirm('Clear all scratchpad notes?')) {
-        textarea.value = '';
-        await DB.settings.set('scratchpad_text', '');
-        if (charCount) charCount.textContent = '0 words · 0 chars';
-      }
+      const old = textarea.value;
+      const put = (text) => {
+        textarea.value = text;
+        updateStats();
+        return DB.settings.set('scratchpad_text', text);
+      };
+      put('');
+      offerUndo('Notes cleared', () => put([old, textarea.value].filter(Boolean).join('\n')));
     });
   }
 
   // To-Do Checklist logic
-  const saveAndRenderTodos = async () => {
-    await DB.settings.set('scratchpad_todos', todos);
-    if (!todoListEl) return;
-    todoListEl.innerHTML = '';
-
+  const renderTodos = () => {
     const remaining = todos.filter(t => !t.done).length;
-    if (todoCountBadge) {
-      todoCountBadge.textContent = remaining;
-      todoCountBadge.classList.toggle('hidden', remaining === 0);
-    }
-
-    if (todos.length === 0) {
-      todoListEl.innerHTML = '<div class="scratchpad-empty">No tasks yet — add one above! ✨</div>';
-      return;
-    }
-
-    todos.forEach(todo => {
-      const row = document.createElement('div');
-      row.className = 'scratchpad-todo-item' + (todo.done ? ' done' : '');
-      row.innerHTML = `
-        <label class="scratchpad-todo-label">
-          <input type="checkbox" class="scratchpad-todo-check" ${todo.done ? 'checked' : ''}>
-          <span class="scratchpad-todo-text">${_esc(todo.text)}</span>
-        </label>
-        <button class="scratchpad-todo-del" title="Remove task">✖</button>
-      `;
-
-      row.querySelector('.scratchpad-todo-check').addEventListener('change', (e) => {
-        todo.done = e.target.checked;
-        saveAndRenderTodos();
-      });
-
-      row.querySelector('.scratchpad-todo-del').addEventListener('click', () => {
-        todos = todos.filter(t => t.id !== todo.id);
-        saveAndRenderTodos();
-      });
-
-      todoListEl.appendChild(row);
-    });
+    todoCountBadge.textContent = remaining;
+    todoCountBadge.classList.toggle('hidden', remaining === 0);
+    if (todos.length) drawTodos(todoListEl, todos, editTodos);
+    else todoListEl.innerHTML = '<div class="scratchpad-empty">No tasks yet — add one above! ✨</div>';
+  };
+  const editTodos = async (change) => {
+    todos = await DB.settings.update('scratchpad_todos', all => change(all || []));
+    renderTodos();
+    window.dispatchEvent(new CustomEvent('boardtab:tasks'));
   };
 
   const addTodo = () => {
-    if (!todoInput) return;
     const text = todoInput.value.trim();
     if (!text) return;
-    todos.push({
-      id: 'todo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      text,
-      done: false
-    });
     todoInput.value = '';
-    saveAndRenderTodos();
+    editTodos(all => [...all, newTodo(text)]);
   };
+  btnAddTodo.addEventListener('click', addTodo);
+  todoInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addTodo(); });
 
-  if (btnAddTodo) btnAddTodo.addEventListener('click', addTodo);
-  if (todoInput) {
-    todoInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') addTodo();
-    });
-  }
+  btnClearDone.addEventListener('click', async () => {
+    const done = todos.filter(t => t.done);
+    if (!done.length) return;
+    await editTodos(all => all.filter(t => !t.done));
+    offerUndo('Done tasks cleared', () => editTodos(all => [...all, ...done]));
+  });
 
-  if (btnClearDone) {
-    btnClearDone.addEventListener('click', () => {
-      todos = todos.filter(t => !t.done);
-      saveAndRenderTodos();
-    });
-  }
-
-  await saveAndRenderTodos();
+  renderTodos();
+  window.addEventListener('boardtab:tasks', async () => { // ticked in the Today card
+    todos = (await DB.settings.get('scratchpad_todos')) || [];
+    renderTodos();
+  });
 
   // Draggable header
   if (headerHandle) {
@@ -459,12 +435,15 @@ export function initSessionStash(onRefreshWorkspace) {
 
   let currentStashingTabs = [];
 
-  const getStashableTabs = () => {
+  const stashSource = document.getElementById('stash-source');
+
+  const getStashableTabs = (query = { currentWindow: true }) => {
     return new Promise((resolve) => {
       if (!chrome?.tabs?.query) { resolve([]); return; }
-      chrome.tabs.query({ currentWindow: true }, (tabs) => {
+      chrome.tabs.query(query, (tabs) => {
         const extUrl = chrome.runtime.getURL('');
-        const filtered = (tabs || []).filter(t => {
+        // A tab that is still loading has its address in pendingUrl
+        const filtered = (tabs || []).map(t => ({ ...t, url: t.url || t.pendingUrl })).filter(t => {
           if (!t.url) return false;
           if (t.url.startsWith('chrome://newtab') || t.url.startsWith('edge://newtab')) return false;
           if (t.url.startsWith(extUrl)) return false;
@@ -524,10 +503,32 @@ export function initSessionStash(onRefreshWorkspace) {
       });
     }
 
-    // Render tab checklist
+    // This window, or one tab group of any window
+    const groups = await chrome.tabGroups.query({});
+    const options = await Promise.all(groups.map(async ({ id, title, color }) => {
+      const name = title || `${color} group`;
+      const option = new Option(`${name} (${(await getStashableTabs({ groupId: id })).length})`, id);
+      option.dataset.name = name;
+      return option;
+    }));
+    stashSource.replaceChildren(new Option(`This window (${currentStashingTabs.length})`, ''), ...options);
+    stashSource.parentElement.classList.toggle('hidden', !groups.length);
+
+    renderStashList();
+    stashModal.classList.remove('hidden');
+  });
+
+  stashSource.addEventListener('change', async () => {
+    const { value, selectedOptions: [{ dataset: { name } }] } = stashSource;
+    currentStashingTabs = await getStashableTabs(value ? { groupId: Number(value) } : undefined);
+    if (name) stashBoardTitleInput.value = stashPageTitleInput.value = name;
+    renderStashList();
+  });
+
+  const renderStashList = () => {
     stashTabList.innerHTML = '';
     if (currentStashingTabs.length === 0) {
-      stashTabList.innerHTML = '<div class="stash-empty-msg">No other open tabs in this window to stash!</div>';
+      stashTabList.innerHTML = '<div class="stash-empty-msg">No open tabs here to stash!</div>';
       btnConfirmStash.disabled = true;
     } else {
       btnConfirmStash.disabled = false;
@@ -556,9 +557,7 @@ export function initSessionStash(onRefreshWorkspace) {
         stashTabList.appendChild(row);
       });
     }
-
-    stashModal.classList.remove('hidden');
-  });
+  };
 
   // Select All / Deselect All
   if (stashSelectAllBtn) {
@@ -643,6 +642,8 @@ export function initSpotlightAndShortcuts(actions) {
 
   let activeIndex = 0;
   let currentItems = [];
+  let canAsk = false;
+  aiState().then(state => { canAsk = state !== 'unavailable'; });
 
   const getCommands = () => [
     {
@@ -668,6 +669,13 @@ export function initSpotlightAndShortcuts(actions) {
       subtitle: 'Save open tabs in this window into a board',
       shortcut: 'S',
       run: () => actions.onStashTabs && actions.onStashTabs()
+    },
+    {
+      type: 'command',
+      icon: '📌',
+      title: 'Open the Side Panel',
+      subtitle: 'Keep your boards beside any page',
+      run: actions.onOpenSidePanel
     },
     {
       type: 'command',
@@ -716,22 +724,101 @@ export function initSpotlightAndShortcuts(actions) {
       subtitle: 'Restore or permanently delete trashed items',
       shortcut: '',
       run: () => actions.onOpenTrash && actions.onOpenTrash()
-    }
+    },
+    {
+      type: 'command',
+      icon: '👯',
+      title: 'Find Duplicate Links',
+      subtitle: 'See links saved more than once and clean them up',
+      run: actions.onFindDuplicates
+    },
+    {
+      type: 'command',
+      icon: '💔',
+      title: 'Find Dead Links',
+      subtitle: 'See links whose page is gone',
+      run: actions.onFindDeadLinks
+    },
+    {
+      type: 'command',
+      icon: '💾',
+      title: 'Backup Now',
+      subtitle: 'Save all boards, links, notes and settings to one file',
+      run: actions.onBackup
+    },
+    {
+      type: 'command',
+      icon: '❔',
+      title: 'Show the Guide',
+      subtitle: 'A tour where you try each thing yourself',
+      shortcut: '?',
+      run: actions.onGuide
+    },
+    {
+      type: 'command',
+      icon: '💬',
+      title: 'Ask Board Tab',
+      subtitle: 'Find or move links in your own words, with AI on this computer',
+      run: () => askText({
+        title: 'Ask Board Tab',
+        label: 'What do you want?',
+        placeholder: 'find the bread recipe  or  move video links to Play',
+        onSave: actions.onAsk
+      })
+    },
+    ...CARD_TYPES.map(({ type, icon, name }) => ({
+      type: 'command',
+      icon,
+      title: `Add a ${name}`,
+      subtitle: 'A live card on your canvas',
+      run: () => addCard(type)
+    }))
   ];
+
+  // Per-board commands: only listed after ">", so they do not crowd normal results
+  const getBoardCommands = () => getBoardEntries()
+    .filter(b => b.colEl.dataset.boardId)
+    .flatMap(b => [
+      ...['name', 'newest'].map(by => ({
+        type: 'command',
+        icon: '↕️',
+        title: `Sort "${b.title}" by ${by}`,
+        subtitle: 'Reorder the links on every page of this board',
+        run: () => actions.onSortBoard(b.colEl.dataset.boardId, b.title, by)
+      })),
+      {
+        type: 'command',
+        icon: '🤖',
+        title: `Sort "${b.title}" with AI`,
+        subtitle: 'Suggest a better board for each link, on this computer',
+        run: () => actions.onSortWithAi(b.colEl.dataset.boardId, b.title)
+      },
+      {
+        type: 'command',
+        icon: '🏷️',
+        title: `Suggest tags for "${b.title}" with AI`,
+        subtitle: 'For links without a tag, on this computer',
+        run: () => actions.onSuggestTags(b.colEl.dataset.boardId, b.title)
+      }
+    ]);
 
   const getBoardEntries = () => {
     const cols = [...document.querySelectorAll('.board-column')];
     return cols.map(col => {
       const titleEl = col.querySelector('.board-header-title');
       const title = titleEl ? titleEl.textContent.trim() : 'Board';
-      const isFolder = col.dataset.columnType === 'folder';
       const linkCount = col.querySelectorAll('.bookmark-link-content').length;
+      const [icon, kind] = {
+        folder: ['📁', `Chrome Folder · ${linkCount} links`],
+        custom: ['📋', `Custom Board · ${linkCount} links`],
+        card: ['🗂️', 'Live Card']
+      }[col.dataset.columnType];
       return {
         type: 'board',
-        icon: isFolder ? '📁' : '📋',
+        icon,
         title,
-        subtitle: `${isFolder ? 'Chrome Folder' : 'Custom Board'} · ${linkCount} links`,
-        shortcut: 'Jump / Shift+↵ Open All',
+        subtitle: kind,
+        shortcut: col.dataset.cardId ? 'Jump' : 'Jump / Shift+↵ Open All',
         colEl: col
       };
     });
@@ -771,10 +858,11 @@ export function initSpotlightAndShortcuts(actions) {
         ...getBoardEntries().slice(0, 4)
       ];
     } else if (q.startsWith('>')) {
-      const cmdQuery = q.slice(1).trim().toLowerCase();
-      currentItems = getCommands().filter(c =>
-        c.title.toLowerCase().includes(cmdQuery) || c.subtitle.toLowerCase().includes(cmdQuery)
-      );
+      const words = q.slice(1).trim().toLowerCase().split(/\s+/);
+      currentItems = [...getCommands(), ...getBoardCommands()].filter(c => {
+        const text = `${c.title} ${c.subtitle}`.toLowerCase();
+        return words.every(w => text.includes(w));
+      });
     } else if (q.startsWith('#')) {
       const boardQuery = q.slice(1).trim().toLowerCase();
       currentItems = getBoardEntries().filter(b =>
@@ -792,6 +880,9 @@ export function initSpotlightAndShortcuts(actions) {
       const matchingBoards = getBoardEntries().filter(b => b.title.toLowerCase().includes(qLower)).slice(0, 3);
       const matchingCmds = getCommands().filter(c => c.title.toLowerCase().includes(qLower)).slice(0, 3);
       currentItems = [...bkResults, ...matchingBoards, ...matchingCmds];
+      if (canAsk && q.split(/\s+/).length >= 3) { // sounds like a sentence
+        currentItems.push({ type: 'command', icon: '💬', title: `Ask Board Tab: “${q}”`, subtitle: 'Find or move links with AI on this computer', run: () => actions.onAsk(q) });
+      }
     }
 
     if (currentItems.length === 0) {
@@ -853,6 +944,7 @@ export function initSpotlightAndShortcuts(actions) {
   const _executeItem = (item, modKey = false) => {
     if (!item) return;
     if (item.type === 'bookmark') {
+      linksOpened([item.url]);
       if (modKey) {
         chrome.tabs.create({ url: item.url, active: false });
       } else {
@@ -944,6 +1036,9 @@ export function initSpotlightAndShortcuts(actions) {
     if (e.key === '/') {
       e.preventDefault();
       openSpotlight('');
+    } else if (e.key === '?') {
+      e.preventDefault();
+      actions.onGuide();
     } else if (k === 'b') {
       e.preventDefault();
       if (actions.onNewBoard) actions.onNewBoard();

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>Board Tab</title>
+  <link rel="stylesheet" href="../newtab/styles/main.css">
+  <link rel="stylesheet" href="panel.css">
+</head>
+
+<body>
+  <section class="this-page">
+    <div id="this-title" class="bookmark-title"></div>
+    <div id="this-place" class="this-place hidden"></div>
+    <div id="this-add" class="this-add hidden">
+      <select id="target" aria-label="Save to"></select>
+      <button id="btn-add" class="btn-purple">Add</button>
+    </div>
+  </section>
+  <input type="search" id="panel-search" placeholder="Search your links…" aria-label="Search your links">
+  <nav id="panel-list" class="panel-list" aria-label="Your links"></nav>
+  <script type="module" src="panel.js"></script>
+</body>
+
+</html>

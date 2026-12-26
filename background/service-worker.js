@@ -1,10 +1,17 @@
 // Board Tab — Service Worker (MV3)
-// Handles: Quick Save shortcut, context menu registration, message routing.
+// Handles: Quick Save shortcut, context menu registration, message routing, alarms.
+
+import { syncAlarms, ring, answer, countOpens } from '../modules/alarms.js';
+
+chrome.alarms.onAlarm.addListener((alarm) => ring(alarm.name));
+chrome.notifications.onClicked.addListener(answer);
+chrome.runtime.onStartup.addListener(syncAlarms); // Chrome may forget alarms when it closes
 
 // ─────────────────────────────────────────────
 // Install — register context menus
 // ─────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(() => {
+  syncAlarms(); // an update clears them
   chrome.contextMenus.create({
     id: 'bt-open-incognito',
     title: 'Open in Incognito',
@@ -14,6 +21,12 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
     id: 'bt-quick-save-page',
     title: 'Quick Save to Board Tab',
+    contexts: ['page', 'frame']
+  });
+
+  chrome.contextMenus.create({
+    id: 'bt-side-panel',
+    title: 'Open Board Tab beside this page',
     contexts: ['page', 'frame']
   });
 });
@@ -30,6 +43,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'bt-quick-save-page') {
     _dispatchQuickSave(tab);
   }
+
+  if (info.menuItemId === 'bt-side-panel') chrome.sidePanel.open({ windowId: tab.windowId });
 });
 
 // ─────────────────────────────────────────────
@@ -79,8 +94,8 @@ function _dispatchQuickSave(tab) {
   });
 }
 
-// Keep service worker alive during Quick Save (MV3 best practice)
-chrome.runtime.onMessage.addListener((_msg, _sender, sendResponse) => {
-  sendResponse({});
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'LINKS_OPENED') countOpens(msg.urls).finally(sendResponse); // the answer keeps this awake until it is written
+  else sendResponse({});
   return true;
 });

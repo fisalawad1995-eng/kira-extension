@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Board Tab",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Your new tab as a premium visual bookmark workspace — boards, pages, quick save, smart search, and more.",
   "permissions": [
     "bookmarks",
@@ -9,11 +9,20 @@
     "unlimitedStorage",
     "favicon",
     "tabs",
-    "contextMenus"
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "alarms",
+    "notifications",
+    "sidePanel",
+    "tabGroups"
   ],
   "host_permissions": [
     "*://suggestqueries.google.com/*",
     "*://*.open-meteo.com/*"
+  ],
+  "optional_host_permissions": [
+    "*://*/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js",
@@ -34,6 +43,9 @@
       },
       "description": "Quick Save active tab to Board Tab"
     }
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
   },
   "chrome_url_overrides": {
     "newtab": "newtab/index.html"

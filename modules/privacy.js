@@ -66,6 +66,10 @@ export async function getTrashedBoards() {
   return DB.boards.getTrashed();
 }
 
+export async function getTrashedPages() {
+  return DB.pages.getTrashed();
+}
+
 export async function softDeleteBoard(boardId) {
   await DB.boards.softDelete(boardId);
 }
@@ -75,7 +79,7 @@ export async function restoreBoardFromTrash(boardId) {
 }
 
 export async function permanentlyDeleteBoard(boardId) {
-  const pages = await DB.pages.getForBoard(boardId);
+  const pages = (await DB.pages.getAll()).filter(p => p.board_id === boardId); // trashed pages too
   for (const page of pages) {
     await DB.pages.delete(page.id);
   }

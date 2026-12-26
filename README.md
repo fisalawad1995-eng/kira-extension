@@ -1,6 +1,50 @@
-# Board Tab (Kira Extension) — Comprehensive Update Documentation
+# Board Tab (Kira Extension)
 
-This document provides a complete overview of all the new features, productivity widgets, workflow enhancements, and visual refinements implemented across the extension.
+Your new tab as a visual bookmark workspace. This guide covers every feature.
+
+**Install or update:** open `chrome://extensions`, turn on *Developer mode*, then *Load unpacked* and pick this folder (or press the reload arrow on the Board Tab card after an update).
+
+**Run the tests:** `node --test tests/extension.test.js` (needs [Playwright](https://playwright.dev) with Chromium).
+
+---
+
+## New in 3.0
+
+- **A guide you can try**: a short tour points at the real buttons and moves on when you have tried them. Press `?` (or the **?** button) to see it again.
+- **Undo instead of questions**: deleting, moving, sorting, tagging and tidying happen at once, with an *Undo* button. `Ctrl+Z` takes back the last 20 actions of the page you are on. Only things that cannot be undone still ask first.
+- **Live cards** (*+ Card*): a to-do list, a sticky note, a focus timer and a countdown that sit between your boards. The timer rings even when Board Tab is closed.
+- **Today card**: your reminders, open tasks, most used links, and links you have not opened for 90 days, one at a time, to keep, move or trash. It comes by itself once; delete it if you do not want it.
+- **Reminders**: right-click a link › *Remind Me…*. Chrome shows a message at that time. If Chrome was closed, it comes when Chrome opens again. The reminder is done once you open the link.
+- **Picture boards**: board menu `⋯` › *Show as Pictures*. The save popup takes a small picture of the page (untick *Keep a small picture of the page* to skip it). Links saved earlier show their icon.
+- **Side panel**: your boards beside any page. Open it from the save popup, from the right-click menu of a page, or with `Ctrl+K`. Save the page with one click, search, and open links.
+- **Tab groups**: board menu › *Open as Tab Group*, and *Stash Tabs* can save one tab group.
+- **Two more AI skills**, with the same model and the same rules as in 2.1 (nothing leaves your computer):
+  - *Ask Board Tab* (`Ctrl+K`): type what you want, like `find the bread recipe` or `move video links to Play`. You see the list first and tick what should happen.
+  - *Suggest tags for "board" with AI* (`Ctrl+K`, then `>suggest`): up to 3 tags for each link without one.
+
+**New permissions, and why:** *alarms* and *notifications* for timers and reminders, *sidePanel* for the side panel, *tabGroups* for tab groups. For reminders to show, your computer's own notification settings must allow Chrome.
+
+**What stays on your computer:** pictures, and the count of how often you open a link. Neither is in the backup file.
+
+---
+
+## New in 2.1
+
+- **Your bookmarks are safer**
+  - *Hide Folder* on a Chrome folder board only hides it. Nothing in Chrome is deleted. Bring it back with *Settings › Restore Hidden Folders*.
+  - Deleted pages go to Trash with their links, like boards do.
+  - A restored link whose board is gone appears on a *Recovered* board.
+  - *Settings › Backup* saves all boards, links, notes and settings to one file and restores them. Chrome's own bookmarks are not in the file.
+- **Notes and tags on boards**: links show their note and `#tags`, and search finds both. Right-click a link › *Edit note & tags*.
+- **Select many links**: hover a link and tick its box, then click more links (`Shift+Click` for a range). Open, move, tag or delete them together. `Esc` cancels.
+- **New `Ctrl+K` commands**: *Find Duplicate Links*, *Find Dead Links*, *Backup Now*, and *Sort "board" by name / newest*. *Find Dead Links* asks for permission to visit your links and gives it back when it is done.
+- **AI skills**, using the model built into Chrome. It runs on your computer: no key, no cost, and nothing is sent out.
+  - *Sort "board" with AI* (`Ctrl+K`, then type `>sort`) suggests a better board for each link. You check the list first, nothing moves until you agree, and you can undo it.
+  - *Summarize this page* (save popup › *Add note & tags*) writes a short summary into the note. You can undo it.
+  - Needs desktop Chrome, 22 GB of free disk space, and 16 GB of memory or a graphics card with more than 4 GB. Chrome downloads the model the first time. Summaries work for pages in English, Spanish, Japanese, German and French.
+- **Daily fixes**: boards stay on the page you opened, popup saves appear right away, new boards open in free space, and Chrome import includes links that are not in a folder.
+
+Notes, tags, selecting and the `Ctrl+K` clean-up commands work on boards you made. Chrome folder boards show Chrome's own bookmarks, which cannot store notes.
 
 ---
 
@@ -10,14 +54,14 @@ The extension popup has been redesigned into an intelligent bookmarking and sess
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ [Favicon]  [ ✎ Rename: Patient Referral                 ]  │
-│            https://his.safeerhospital.com/app/...          │
+│ [Favicon]  [ ✎ Rename: Weekly Team Report               ]  │
+│            https://docs.example.com/report/...             │
 ├────────────────────────────────────────────────────────────┤
-│ Save to Board: [ E2NEXT ▾ ]     ✨ Suggested for this site  │
+│ Save to Board: [ Work ▾ ]       ✨ Suggested for this site  │
 │ Page:          [ General ▾ ]                               │
 │                                                            │
-│ › Add note & tags                                          │
-│ ⚠ Already saved in E2NEXT › General  [Open] [Move here]   │
+│ › Add note & tags   (with ✨ Summarize this page)           │
+│ ⚠ Already saved in Work › General    [Open] [Move here]   │
 │                                                            │
 │ [x] Close this tab after saving                            │
 │ [         Save (Enter)         ]  [     Cancel (Esc)     ] │
@@ -41,7 +85,7 @@ The extension popup has been redesigned into an intelligent bookmarking and sess
   - Shows where the link already lives and provides a **Move here** button to transfer it instantly.
 - **Notes & Tagging**:
   - Expandable **Add note & tags** section supporting notes up to 500 characters and `#tags` (e.g., `#dev #docs`).
-  - Tags are indexed in the global search engine and can be queried using `#tag` or keyword search.
+  - Find them again with keyword search, or type `#tag` in the search box at the top.
 - **Declutter Toggle**:
   - Optional `"Close this tab after saving"` checkbox that remembers your preference.
 - **Multi-Scope Tab Stashing**:
@@ -85,7 +129,7 @@ Three ambient widgets integrated directly into the workspace top bar and canvas:
 
 ### Live Weather Badge
 - Powered by the Open-Meteo API (zero API key configuration required).
-- Fetches real-time temperature (°C), current conditions (sunny, partly cloudy, rain, etc.), and localized city name using browser geolocation.
+- Fetches real-time temperature (°C), current conditions (sunny, partly cloudy, rain, etc.), and city name. Click the badge to set your city.
 - Automatically cached to prevent unnecessary network requests.
 
 ### Draggable Floating Scratchpad & Daily Tasks
@@ -104,20 +148,21 @@ Three ambient widgets integrated directly into the workspace top bar and canvas:
 
 A centralized search and command runner for high-velocity navigation.
 
-- **Fast Bookmark Search**: Fuzzy title, URL, breadcrumb, and `#tag` search across all boards.
+- **Fast Bookmark Search**: Fuzzy title, URL, breadcrumb, tag, and note search across all boards.
 - **Board Quick-Jump**: Type `#<board-name>` to jump directly to any board on the canvas with an animated pulse highlight.
 - **Action Commands**: Prefix with `>` to run workspace commands:
-  - `>Toggle Light / Dark Theme`
-  - `>Switch to Free Canvas / Grid Layout`
-  - `>Open Scratchpad`
-  - `>Stash Open Tabs`
-  - `>Import Bookmarks` / `>Export Backup`
+  - Theme, layout, scratchpad, privacy blur, tidy up
+  - New board, stash tabs, import, trash, backup
+  - Find duplicate links, find dead links, sort a board
+  - Add a live card, open the side panel, ask Board Tab, suggest tags, show the guide
 - **Global Single-Key Shortcuts**:
   - `B`: Add Board
-  - `S`: Open Settings
-  - `N`: Add Link
-  - `P`: Toggle Pan Mode
-  - `T`: Open Trash Panel
+  - `S`: Stash Open Tabs
+  - `N`: Open or Close the Scratchpad
+  - `P`: Toggle Privacy Blur
+  - `T`: Tidy Up the Canvas
+  - `?`: Show the Guide
+  - `Ctrl+Z`: Undo
   - `Esc`: Close any active modal or menu
 
 ---
@@ -125,7 +170,7 @@ A centralized search and command runner for high-velocity navigation.
 ## 5. Tab Management & Bulk Actions
 
 - **Stash All Tabs Modal**:
-  - Accessible via the `#btn-stash-tabs` button in the top bar.
+  - Open it with the *Stash Tabs* button in the top bar, or press `S`.
   - Review all open tabs with checkboxes to select/deselect specific tabs before stashing.
   - Automatically packages selected tabs into a new dated board (e.g., `Session — Nov 5, 12:00 PM`) or merges into an existing board.
   - Optional declutter checkbox to close saved tabs immediately.
@@ -160,19 +205,3 @@ A centralized search and command runner for high-velocity navigation.
   - Eliminated the white gradient haze on Light Mode (`body[data-theme="light"]::before`), allowing background wallpapers to display at full clarity.
 - **Theme Switcher Synchronization**:
   - Settings sidebar controls and Spotlight commands stay in sync regardless of how the theme is toggled.
-
----
-
-## 8. Summary of Files Changed
-
-| File | Purpose |
-| :--- | :--- |
-| `popup/quick-save-picker.html` | Markup and styling for the redesigned Quick Save popup |
-| `popup/popup.js` | Logic for smart suggestions, inline rename, duplicate detection, tags, stashing, and undo |
-| `modules/boards.js` | In-place bookmark renaming (`✎` hover, double-click, context menu) for custom & native boards |
-| `modules/widgets.js` | Clock, Weather badge, Scratchpad, To-Do list, Spotlight palette, and Tidy Up Canvas |
-| `modules/theme.js` | Light/Dark tokens, accent colors, and wallpaper contrast handling |
-| `modules/search.js` | Tag search (`#tag`) and real-time index updates |
-| `newtab/app.js` | Wiring for rename callbacks, widget initialization, and canvas panning |
-| `newtab/styles/main.css` | Styling for bookmark rename inputs, widgets, modals, and Light Mode overrides |
-| `manifest.json` | Registered `Alt+Shift+S` action shortcut and background permissions |

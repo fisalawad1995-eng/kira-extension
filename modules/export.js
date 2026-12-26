@@ -56,6 +56,19 @@ export async function exportPage(pageId) {
   _downloadJson(payload, `BoardTab_${_slug(page.title)}_${_dateStamp()}.json`);
 }
 
+/**
+ * Back up every board, page, bookmark and setting (Trash included) as one download.
+ * Chrome's own bookmarks are not in the file. DB.load() reads it back.
+ */
+export async function exportAll() {
+  _downloadJson({
+    _boardtab_export_version: EXPORT_VERSION,
+    type: 'backup',
+    exported_at: new Date().toISOString(),
+    ...await DB.dump()
+  }, `BoardTab_backup_${_dateStamp()}.json`);
+}
+
 // ─────────────────────────────────────────────
 // Import from JSON
 // ─────────────────────────────────────────────
@@ -83,6 +96,21 @@ export async function importFromJson(json) {
 
   // Case 2: Chrome / Firefox / Generic Bookmark JSON
   return _importGenericJson(data);
+}
+
+// Add bookmarks from a file to a new page, skipping repeated addresses.
+// The file may be hand-made: one value of the wrong type would stop every board from rendering.
+async function _addUnique(pageId, items) {
+  const seen = new Set();
+  const unique = items.filter(i => typeof i?.url === 'string' && !seen.has(i.url) && seen.add(i.url));
+  await DB.bookmarks.createMany(pageId, unique.map(i => ({
+    url: i.url,
+    title: String(i.title || ''),
+    favicon: String(i.favicon || ''),
+    description: String(i.description || ''),
+    tags: Array.isArray(i.tags) ? i.tags.map(String) : []
+  })));
+  return { imported: unique.length, skipped: items.length - unique.length };
 }
 
 async function _importGenericJson(data) {
@@ -115,38 +143,23 @@ async function _importGenericJson(data) {
   }
 
   const newBoard = await DB.boards.create('Imported Bookmarks');
-  const pageMap = {};
-  let bookmarksImported = 0;
-  let duplicatesSkipped = 0;
-
+  const byFolder = new Map();
   for (const item of items) {
-    const fName = item.folder || 'General';
-    if (!pageMap[fName]) {
-      const page = await DB.pages.create(newBoard.id, fName);
-      pageMap[fName] = page.id;
-    }
-    const pageId = pageMap[fName];
-
-    const dupes = await DB.bookmarks.findByUrl(item.url, pageId);
-    if (dupes.length > 0) {
-      duplicatesSkipped++;
-      continue;
-    }
-
-    await DB.bookmarks.create(pageId, {
-      url: item.url,
-      title: item.title,
-      favicon: ''
-    });
-    bookmarksImported++;
+    const folder = item.folder || 'General';
+    if (!byFolder.has(folder)) byFolder.set(folder, []);
+    byFolder.get(folder).push(item);
   }
 
-  return {
-    boardId: newBoard.id,
-    pagesImported: Object.keys(pageMap).length,
-    bookmarksImported,
-    duplicatesSkipped
-  };
+  let bookmarksImported = 0;
+  let duplicatesSkipped = 0;
+  for (const [folder, folderItems] of byFolder) {
+    const page = await DB.pages.create(newBoard.id, folder);
+    const { imported, skipped } = await _addUnique(page.id, folderItems);
+    bookmarksImported += imported;
+    duplicatesSkipped += skipped;
+  }
+
+  return { boardId: newBoard.id, pagesImported: byFolder.size, bookmarksImported, duplicatesSkipped };
 }
 
 async function _importBoard(data) {
@@ -163,19 +176,9 @@ async function _importBoard(data) {
   for (const pageData of (data.pages || [])) {
     const newPage = await DB.pages.create(newBoard.id, pageData.title);
 
-    for (const bk of (pageData.bookmarks || [])) {
-      const dupes = await DB.bookmarks.findByUrl(bk.url, newPage.id);
-      if (dupes.length > 0) { duplicatesSkipped++; continue; }
-
-      await DB.bookmarks.create(newPage.id, {
-        url: bk.url,
-        title: bk.title,
-        favicon: bk.favicon || '',
-        description: bk.description || '',
-        tags: bk.tags || []
-      });
-      bookmarksImported++;
-    }
+    const { imported, skipped } = await _addUnique(newPage.id, pageData.bookmarks || []);
+    bookmarksImported += imported;
+    duplicatesSkipped += skipped;
     pagesImported++;
   }
 
@@ -187,23 +190,8 @@ async function _importPage(data) {
   const newBoard = await DB.boards.create(data.board_title ? data.board_title + ' (imported)' : 'Imported');
   const newPage  = await DB.pages.create(newBoard.id, data.page.title);
 
-  let bookmarksImported = 0;
-  let duplicatesSkipped = 0;
-
-  for (const bk of (data.bookmarks || [])) {
-    const dupes = await DB.bookmarks.findByUrl(bk.url, newPage.id);
-    if (dupes.length > 0) { duplicatesSkipped++; continue; }
-    await DB.bookmarks.create(newPage.id, {
-      url: bk.url,
-      title: bk.title,
-      favicon: bk.favicon || '',
-      description: bk.description || '',
-      tags: bk.tags || []
-    });
-    bookmarksImported++;
-  }
-
-  return { boardId: newBoard.id, pagesImported: 1, bookmarksImported, duplicatesSkipped };
+  const { imported, skipped } = await _addUnique(newPage.id, data.bookmarks || []);
+  return { boardId: newBoard.id, pagesImported: 1, bookmarksImported: imported, duplicatesSkipped: skipped };
 }
 
 // ─────────────────────────────────────────────
