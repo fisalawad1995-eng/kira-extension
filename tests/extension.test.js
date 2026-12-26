@@ -1673,14 +1673,16 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
   const { createHash } = require('node:crypto');
   const APP = ['manifest.json', 'background', 'db', 'icons', 'modules', 'newtab', 'popup', 'sidepanel'];
 
-  // A stand-in for GitHub with one release: the files of this app, changed by `edit`
-  const github = async (ctx, { tag = 'v99.1', version = '99.1', notes = 'Faster boards', edit = {}, status = 200 } = {}) => {
+  // A stand-in for GitHub: `main` has the files of this app, changed by `edit`
+  const github = async (ctx, { version = '99.1', notes = 'Faster boards', edit = {}, status = 200 } = {}) => {
+    const commit = createHash('sha1').update(version).digest('hex');
     const files = new Map();
     for (const name of APP) for (const entry of [name, ...(fs.statSync(path.join(EXT, name)).isDirectory() ? fs.readdirSync(path.join(EXT, name), { recursive: true }) : [])]) {
       const file = entry === name ? name : `${name}/${entry}`;
       if (fs.statSync(path.join(EXT, file)).isFile()) files.set(file, fs.readFileSync(path.join(EXT, file)));
     }
     files.set('manifest.json', Buffer.from(JSON.stringify({ ...JSON.parse(files.get('manifest.json')), version })));
+    files.set('whats-new.txt', Buffer.from(notes));
     files.set('tests/not-needed.js', Buffer.from('1'));
     files.set('.github/x.yml', Buffer.from('1'));
     for (const [file, text] of Object.entries(edit)) files.set(file, Buffer.from(text));
@@ -1688,17 +1690,17 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     const headers = { 'access-control-allow-origin': '*' };
     await ctx.route('https://api.github.com/**', (r) => {
       const url = r.request().url();
-      if (url.endsWith('/releases/latest')) {
+      if (url.endsWith('/git/ref/heads/main')) {
         hub.looked++;
-        return r.fulfill({ status: hub.status, headers, json: hub.status === 200 ? { tag_name: tag, body: notes } : {} });
+        return r.fulfill({ status: hub.status, headers, json: hub.status === 200 ? { object: { sha: commit } } : {} });
       }
-      assert.ok(url.endsWith(`/git/trees/${tag}?recursive=1`), url);
+      assert.ok(url.endsWith(`/git/trees/${commit}?recursive=1`), url);
       return r.fulfill({ headers, json: { tree: [{ path: 'modules', type: 'tree', sha: 'x' }, ...[...files].map(([file, data]) => ({
         path: file, type: 'blob', sha: createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
       }))] } });
     });
     await ctx.route('https://raw.githubusercontent.com/**', (r) => {
-      const file = r.request().url().split(`/${tag}/`)[1];
+      const file = r.request().url().split(`/${commit}/`)[1]; // never from the branch itself, that can change halfway
       hub.downloaded.push(file);
       if (hub.offline.has(file)) return r.abort();
       return r.fulfill({ headers, body: hub.damage.has(file) ? 'half a fi' : files.get(file) });
@@ -1785,16 +1787,17 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
   test('one notification for each new version, also when no Board Tab is open; a click shows the box', async (t) => {
     const { ctx, page, base, db } = await open(t);
     const [sw] = ctx.serviceWorkers();
-    const release = (tag) => sw.evaluate((tag) => {
+    const release = (version) => sw.evaluate((version) => {
       self.looked = 0;
       self.realFetch ??= self.fetch; // Chrome needs it for the picture in the notification
       self.fetch = async (url, options) => {
-        if (!String(url).startsWith('https://api.github.com/')) return self.realFetch(url, options);
+        if (String(url).startsWith('chrome-extension:')) return self.realFetch(url, options);
+        if (url.startsWith('https://raw.githubusercontent.com/')) return url.endsWith('manifest.json') ? Response.json({ version }) : new Response('Faster boards');
         self.looked++;
-        if (!tag) throw new TypeError('offline');
-        return Response.json({ tag_name: tag, body: 'Faster boards' });
+        if (!version) throw new TypeError('offline');
+        return Response.json({ object: { sha: 'abc' } });
       };
-    }, tag);
+    }, version);
     const ring = async () => { await sw.evaluate(() => chrome.alarms.onAlarm.dispatch({ name: 'update' })); await page.waitForTimeout(300); };
     const shown = () => sw.evaluate(() => chrome.notifications.getAll().then(Object.keys));
     const looked = () => sw.evaluate(() => self.looked);
@@ -1816,7 +1819,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     await ring(); // no internet the first time, so it tries again
     assert.equal(await looked(), 2);
     assert.deepEqual(await shown(), []);
-    await release('v99.1');
+    await release('99.1');
     await ring();
     assert.deepEqual(await shown(), ['update']);
     assert.deepEqual(await sw.evaluate(() => self.sent), ['Board Tab 99.1 is ready. Click to see what is new and update.']);
@@ -1827,7 +1830,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     await page.goto(`${base}/newtab/index.html`);
     await daysAgo();
     await page.goto('about:blank');
-    await release('v99.2');
+    await release('99.2');
     await ring();
     assert.deepEqual(await shown(), ['update']);
     const [tab] = await Promise.all([ctx.waitForEvent('page'), sw.evaluate(() => chrome.notifications.onClicked.dispatch('update'))]);
@@ -1835,7 +1838,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     assert.deepEqual(await shown(), []);
   });
 
-  test('no box for the same, an older or a strange version, no release, or no internet; Settings gives an answer', async (t) => {
+  test('no box for the same, an older or a strange version, or no internet; Settings gives an answer', async (t) => {
     const { ctx, page, db, reload, errors } = await open(t);
     const now = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'))).version;
     const ask = async (answer) => {
@@ -1844,19 +1847,17 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
       assert.ok(await box(page).isHidden());
     };
     await ask('Could not');
-    for (const tag of [`v${now}`, 'v3.0.0', 'nightly', 'v99.1/../../../evil']) {
-      await github(ctx, { tag });
+    for (const version of [now, '3.0.0', 'nightly', '99.1/../../../evil']) {
+      await github(ctx, { version });
       await ask(`${now} is the newest`);
     }
-    const hub = await github(ctx, { status: 404 });
-    await ask(`${now} is the newest`);
-    hub.status = 403;
+    await github(ctx, { status: 403 });
     await ask('Could not');
     await db(DB => DB.settings.set('update', null));
     await reload();
     await page.waitForTimeout(400);
     assert.ok(await box(page).isHidden());
-    await github(ctx, { tag: '100.0.1' });
+    await github(ctx, { version: '100.0.1' });
     await page.click('#btn-open-settings');
     await page.click('#btn-check-update');
     await box(page).getByText('100.0.1').waitFor();
@@ -1878,6 +1879,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     await other.goto('chrome://newtab');
     await box(other).waitFor();
     await pickFolder(page, ext);
+    hub.downloaded.length = 0; // looking needs two small files
     await box(page).getByText('Update now').click();
     await hint(page, 'folder');
     await page.click('#btn-review-apply');
@@ -1886,7 +1888,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
       await column(tab, 'Work').getByText('Alpha').waitFor();
     }
     await Promise.any([page, other].map(tab => tab.locator('#toast', { hasText: 'now version 99.1' }).waitFor())); // the first one back says it
-    assert.deepEqual(hub.downloaded.sort(), ['manifest.json', 'modules/undo.js', 'newtab/new/file.txt']);
+    assert.deepEqual(hub.downloaded.sort(), ['manifest.json', 'modules/undo.js', 'newtab/new/file.txt', 'whats-new.txt']);
     assert.equal(fs.readFileSync(path.join(ext, 'newtab/new/file.txt'), 'utf8'), 'new');
     assert.ok(!fs.existsSync(path.join(ext, 'tests')) && !fs.existsSync(path.join(ext, '.github')));
     assert.deepEqual(fs.readdirSync(ext).filter(f => f.startsWith('update-check')), []);
@@ -1914,7 +1916,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     assert.ok(await page.locator('#btn-review-apply').isVisible());
   });
 
-  test('nothing is replaced after a lost connection, a damaged file or a wrong version; a locked file brings the old ones back', async (t) => {
+  test('nothing is replaced after a lost connection or a damaged file; a locked file brings the old ones back', async (t) => {
     const ext = extensionWith(t, {});
     const { ctx, page, reload } = await open(t, { ext });
     const edit = { 'db/indexeddb.js': 'changed', 'modules/undo.js': 'changed' };
@@ -1936,11 +1938,10 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     hub.damage.clear();
     writes.fail = 'modules/undo.js';
     await fails('The file is locked');
-    await github(ctx, { version: '98.0', edit });
-    await fails('not complete');
+    hub.offline.add('modules/undo.js');
     await page.click('#btn-review-close');
     await box(page).getByText('Update now').click(); // the folder is known, so this one click is enough
-    await hint(page, 'not complete');
+    await hint(page, 'Could not reach GitHub');
     assert.equal(await page.evaluate(() => window.pickerOpened), 1); // asked for the folder once
   });
 });

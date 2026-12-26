@@ -1,0 +1,3 @@
+- Updates now come straight from GitHub's main version.
+- A notification tells you when an update is ready, also when no Board Tab is open.
+- One Settings button at the bottom left, with all settings in one place.

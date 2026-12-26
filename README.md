@@ -2,11 +2,19 @@
 
 Your new tab as a visual bookmark workspace. This guide covers every feature.
 
-**Install on a computer:** download *Source code (zip)* from the [newest release](https://github.com/fisalawad1995-eng/kira-extension/releases/latest) and unzip it to a folder that can stay there. Open `chrome://extensions`, turn on *Developer mode*, press *Load unpacked* and pick the folder with `manifest.json` in it.
+**Install on a computer:** [download Board Tab](https://github.com/fisalawad1995-eng/kira-extension/archive/refs/heads/main.zip) and unzip it to a folder that can stay there. Open `chrome://extensions`, turn on *Developer mode*, press *Load unpacked* and pick the folder with `manifest.json` in it.
 
-**Update:** Board Tab tells you when there is a new version. Press *Update now*. (Versions before 3.1 cannot do this yet: replace the files in the folder once by hand and press the reload arrow in `chrome://extensions`. Never press *Remove*, that deletes your boards.)
+**Update:** Board Tab tells you when there is a new version. Press *Update now*. (Versions before 3.3 cannot do this yet: replace the files in the folder once by hand and press the reload arrow in `chrome://extensions`. Never press *Remove*, that deletes your boards.)
 
 **Run the tests:** `node --test tests/extension.test.js` (needs [Playwright](https://playwright.dev) with Chromium).
+
+---
+
+## New in 3.3
+
+- **Updates come straight from `main`.** No release on GitHub is needed any more.
+
+**Launch an update for all computers:** put the new version on `main` with a higher `"version"` in `manifest.json`, and write what is new in `whats-new.txt` (people see this text). That is all: **merging it is launching it.** Computers notice it within about a day, or right away with *Settings › Updates*. A change on `main` with the same version number reaches nobody. The repository has to stay public.
 
 ---
 
@@ -19,12 +27,10 @@ Your new tab as a visual bookmark workspace. This guide covers every feature.
 
 ## New in 3.1
 
-- **Updates from GitHub with one click.** Once a day Board Tab asks GitHub if there is a new release and shows what is new. *Update now* downloads the changed files, checks them, replaces them and restarts. *Later* hides it for a day. *Settings › Updates* checks right away.
+- **Updates from GitHub with one click.** Once a day Board Tab asks GitHub if there is a new version and shows what is new. *Update now* downloads the changed files, checks them, replaces them and restarts. *Later* hides it for a day. *Settings › Updates* checks right away.
   - The first time on each computer you choose the Board Tab folder and press *Allow*. The next time choose *Allow on every visit*, then Chrome does not ask again.
   - If the internet stops or a file is damaged, nothing is replaced. Boards, links and settings are not in that folder and stay as they are.
   - Asking GitHub sends nothing about you or your links.
-
-**Launch an update for all computers:** the new version has to be on `main` with a higher `"version"` in `manifest.json`. Then [make a release](https://github.com/fisalawad1995-eng/kira-extension/releases/new) with the tag `v` and that same version, for example `v3.3.0`. The text of the release is what people see. Computers notice it within about a day, or right away with *Settings › Updates*. The repository has to stay public.
 
 ---
 

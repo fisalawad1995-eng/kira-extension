@@ -1,20 +1,22 @@
 // Board Tab — New versions
-// Finds out if GitHub has a newer release, and tells once about each. Also runs in the background, so nothing here may touch a page.
+// Finds out if the branch "main" on GitHub has a higher version, and tells once about each. Also runs in the background, so nothing here may touch a page.
 // Showing and installing it is update.js.
 
 import { DB } from '../db/indexeddb.js';
 import { notify, openTab } from './alarms.js';
 
-export const REPO = 'fisalawad1995-eng/kira-extension';
+const REPO = 'fisalawad1995-eng/kira-extension';
+export const API = `https://api.github.com/repos/${REPO}`;
+export const RAW = `https://raw.githubusercontent.com/${REPO}`;
 export const DAY = 86_400_000;
 export const RUNNING = chrome.runtime.getManifest().version;
 
 export const remember = (fields) => DB.settings.update('update', old => ({ ...old, ...fields }));
 
-/** The release that is newer than this Board Tab, or null. Asks GitHub at most once a day, or right away with `now`. */
+/** The version that is newer than this Board Tab as { version, commit, notes }, or null. Asks GitHub at most once a day, or right away with `now`. */
 export async function findUpdate(now = false) {
   const { checked_at = 0 } = (await DB.settings.get('update')) || {};
-  if (now || Math.abs(Date.now() - checked_at) > DAY) await remember({ release: await _newestRelease(), checked_at: Date.now() });
+  if (now || Math.abs(Date.now() - checked_at) > DAY) await remember({ release: await _newestVersion(), checked_at: Date.now() });
 
   const { release, told } = await DB.settings.get('update');
   if (!release || !_isNewer(release.version, RUNNING)) return null;
@@ -32,12 +34,12 @@ export async function showUpdate() {
   await openTab('chrome://newtab/');
 }
 
-async function _newestRelease() {
-  const res = await ask(`https://api.github.com/repos/${REPO}/releases/latest`, { okWhenMissing: true });
-  if (res.status === 404) return null;
-  const { tag_name: tag, body } = await res.json();
-  const version = /^v?(\d+(?:\.\d+){1,3})$/.exec(tag)?.[1];
-  return version ? { version, tag, notes: body || '' } : null;
+// Everything is read from one commit, so a change to "main" halfway cannot mix two versions
+async function _newestVersion() {
+  const { object: { sha: commit } } = await (await ask(`${API}/git/ref/heads/main`)).json();
+  const { version } = await (await ask(`${RAW}/${commit}/manifest.json`)).json();
+  if (!/^\d+(\.\d+){1,3}$/.test(version) || !_isNewer(version, RUNNING)) return null;
+  return { version, commit, notes: await (await ask(`${RAW}/${commit}/whats-new.txt`)).text() };
 }
 
 function _isNewer(a, b) {
@@ -47,7 +49,7 @@ function _isNewer(a, b) {
 }
 
 /** An answer from GitHub, or an error that can be shown as it is. */
-export async function ask(url, { signal, okWhenMissing = false } = {}) {
+export async function ask(url, { signal } = {}) {
   let res;
   try {
     res = await fetch(url, { signal, cache: 'no-store' });
@@ -55,6 +57,6 @@ export async function ask(url, { signal, okWhenMissing = false } = {}) {
     if (signal?.aborted) throw err;
     throw new Error('Could not reach GitHub. Check the internet and try again.');
   }
-  if (!res.ok && !(okWhenMissing && res.status === 404)) throw new Error(`GitHub did not answer (${res.status}). Try again later.`);
+  if (!res.ok) throw new Error(`GitHub did not answer (${res.status}). Try again later.`);
   return res;
 }

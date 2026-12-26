@@ -44,3 +44,12 @@ Automatic installing without a click, removing files a new version no longer has
 - A click opens Board Tab with the box, also when *Later* was pressed on the version before.
 - No new permission: reminders already use notifications.
 - Left out: a switch to turn it off, and a button in the notification that installs right away. Chrome lets only a click inside a page change files.
+
+## 3.3: from `main`, without releases
+
+**Picked in chat:** "Update from main instead". Publishing a release did not work out: it takes a hand-made step on GitHub for every version.
+
+- The look reads the newest commit of `main`, then `manifest.json` and `whats-new.txt` from that commit. A higher version number is an update. The install reads the same commit, so a merge halfway cannot mix two versions.
+- Merging a higher version into `main` launches it. The same version number reaches nobody.
+- The check "is the version in the files the version of the release" is gone: both come from one commit. This also helps when someone replaced the files by hand and forgot to reload; the update then only restarts.
+- 3.1 and 3.2 look for releases and never find this, so those computers need 3.3 by hand once.
