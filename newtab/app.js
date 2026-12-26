@@ -7,7 +7,7 @@ import { initSelection, clearSelection, pruneSelection } from '../modules/select
 import { openReview, closeReview, askText } from '../modules/review.js';
 import { say, offerUndo } from '../modules/undo.js';
 import { getPictures, cleanPictures } from '../modules/pictures.js';
-import { findDuplicates, findDeadLinks, sortBoard, sortWithAi } from '../modules/tools.js';
+import { findDuplicates, findDeadLinks, sortBoard, sortWithAi, askBoardTab, suggestBoardTags } from '../modules/tools.js';
 import {
   buildBoardColumn, buildFolderColumn,
   loadBoardPositions, setMaxZIndex, layoutMode, setLayoutMode, loadColumnOrder, getFaviconUrl, createFaviconImg,
@@ -214,6 +214,8 @@ let activeBoardId = null;   // tracks the board column last interacted with
     onFindDeadLinks: findDeadLinks,
     onSortBoard: sortBoard,
     onSortWithAi: sortWithAi,
+    onAsk: askBoardTab,
+    onSuggestTags: suggestBoardTags,
     onBackup: exportAll,
     onOpenSidePanel: async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }),
     onEscapeAll: () => {

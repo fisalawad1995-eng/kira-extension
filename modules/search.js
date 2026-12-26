@@ -123,6 +123,9 @@ export async function getNativeFolders() {
   });
 }
 
+/** Every link that can be found, as { id, title, url, board_title, page_title, … }. */
+export const indexedLinks = () => _searchIndex;
+
 /**
  * Search the in-memory index. Pure function — no async.
  * @param {string} query

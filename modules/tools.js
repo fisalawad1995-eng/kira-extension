@@ -1,10 +1,12 @@
 // Board Tab — Tools (Ctrl+K)
-// Duplicate links, dead links, sorting (by name, date or AI). They work on custom boards; Chrome folder boards are left alone.
+// Duplicate links, dead links, sorting (by name, date or AI), asking in your own words, tags by AI. They work on custom boards; Chrome folder boards are left alone.
 
 import { DB } from '../db/indexeddb.js';
 import { openReview } from './review.js';
 import { trackLinks } from './undo.js';
-import { aiState, suggestBoards, AI_UNAVAILABLE, AI_DOWNLOAD } from './ai.js';
+import { indexedLinks } from './search.js';
+import { openLinks } from './boards.js';
+import { aiState, suggestBoards, readRequest, pickLinks, suggestTags, AI_UNAVAILABLE, AI_DOWNLOAD } from './ai.js';
 
 const ALL_SITES = { origins: ['*://*/*'] };
 const CHECKS_AT_ONCE = 8;
@@ -155,6 +157,89 @@ export async function sortWithAi(boardId, boardTitle) {
       return { title, items, hint: 'The AI can be wrong. Untick anything that should stay.', applyLabel: 'Move Ticked Links', onApply: _moveLinks };
     }
   });
+}
+
+/** Find or move links, asked in someone's own words. */
+export async function askBoardTab(question) {
+  const title = `“${question}”`;
+  const state = await aiState();
+  if (state === 'unavailable') return openReview({ title, hint: AI_UNAVAILABLE });
+  openReview({
+    title,
+    hint: state === 'available' ? 'Reading your request…' : `Chrome's own AI reads your links on this computer. ${AI_DOWNLOAD}`,
+    applyLabel: 'Ask',
+    runNow: state === 'available',
+    onApply: (_, run) => _answer(title, question, run)
+  });
+}
+
+async function _answer(title, question, run) {
+  const boards = await DB.boards.getAll();
+  const { action, board } = await readRequest(question, boards.map(b => b.title), run);
+
+  if (action === 'find') {
+    const links = indexedLinks().filter(l => URL.canParse(l.url)); // Chrome folders too
+    const found = links.length ? await pickLinks(question, links, run) : [];
+    if (!found.length) return { title, hint: 'Nothing found. Try other words, or the normal search.' };
+    return {
+      title,
+      hint: `Found ${_count(found)}. The AI can miss some.`,
+      items: found.map(l => ({ url: l.url, title: l.title || l.url, detail: `${l.board_title} › ${l.page_title} · ${l.url}`, checked: found.length === 1 })),
+      applyLabel: 'Open Ticked Links',
+      onApply: (ticked) => openLinks(ticked.map(l => l.url))
+    };
+  }
+
+  if (action === 'move') {
+    const [page] = board === -1 ? [] : await DB.pages.getForBoard(boards[board].id);
+    if (!page) return { title, hint: 'I am not sure which board you mean. Ask again with the name of the board, like “move video links to Play”.' };
+    const there = new Set((await DB.pages.getForBoard(boards[board].id)).map(p => p.id));
+    const links = (await _getLinks()).filter(l => !there.has(l.bk.page_id) && URL.canParse(l.url));
+    const found = links.length ? await pickLinks(question, links, run) : [];
+    if (!found.length) return { title, hint: `Nothing found to move to “${boards[board].title}”.` };
+    return {
+      title,
+      hint: `These links would move to “${boards[board].title} › ${page.title}”. Untick anything that should stay.`,
+      items: found.map(l => ({ id: l.id, url: l.url, title: l.title, checked: true, toPage: page.id, detail: `${l.place} · ${l.url}` })),
+      applyLabel: 'Move Ticked Links',
+      onApply: _moveLinks
+    };
+  }
+
+  return { title, hint: 'I can find links and move links. Try “find the bread recipe” or “move video links to Play”.' };
+}
+
+export async function suggestBoardTags(boardId, boardTitle) {
+  const title = `Suggest Tags for "${boardTitle}"`;
+  const state = await aiState();
+  if (state === 'unavailable') return openReview({ title, hint: AI_UNAVAILABLE });
+
+  const pages = await DB.pages.getForBoard(boardId);
+  const links = (await Promise.all(pages.map(p => DB.bookmarks.getForPage(p.id)))).flat().filter(bk => !bk.tags?.length && URL.canParse(bk.url));
+  if (!links.length) return openReview({ title, hint: 'Every link on this board already has a tag.' });
+
+  openReview({
+    title,
+    hint: `Chrome's own AI will read the ${links.length} link titles without a tag, on this computer. Nothing is saved until you agree.${state === 'available' ? '' : ` ${AI_DOWNLOAD}`}`,
+    applyLabel: 'Suggest Tags',
+    onApply: async (_, run) => {
+      const uses = new Map();
+      for (const { tags = [] } of await DB.bookmarks.getAllActive()) for (const tag of tags) uses.set(tag, (uses.get(tag) || 0) + 1);
+      const inUse = [...uses].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([tag]) => tag);
+      const suggested = await suggestTags(links, inUse, run);
+      const items = links
+        .map((bk, i) => ({ id: bk.id, url: bk.url, title: bk.title || bk.url, checked: true, tags: suggested[i], detail: suggested[i].map(t => `#${t}`).join(' ') }))
+        .filter(i => i.tags.length);
+      if (!items.length) return { title, hint: 'The AI found no good tags for these links.' };
+      return { title, items, hint: 'The AI can be wrong. Untick what you do not want.', applyLabel: 'Add Ticked Tags', onApply: _addTags };
+    }
+  });
+}
+
+async function _addTags(items) {
+  const ids = items.map(i => i.id);
+  await trackLinks(`${_count(items)} tagged`, ids, () => DB.bookmarks.updateMany(ids, (bk) => { bk.tags = items.find(i => i.id === bk.id).tags; }));
+  _refresh();
 }
 
 async function _moveLinks(items) {

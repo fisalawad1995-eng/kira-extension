@@ -1407,3 +1407,140 @@ describe('10. reminders and the Today card', { concurrency: 4 }, () => {
     await addCard(page, 'Today');
   });
 });
+
+describe('11. ask Board Tab and suggest tags', { concurrency: 4 }, () => {
+  const ask = async (page, question) => {
+    await command(page, 'ask board');
+    await page.fill('#rename-title-input', question);
+    await page.keyboard.press('Enter');
+  };
+  // Stand-in for the model: reads the request by its first word, then picks the links whose line holds one of the words
+  const answers = (page, { action, board = 0, words }) => page.evaluate(({ action, board, words }) => {
+    window.aiAnswer = (text) => /^\d+\. /m.test(text)
+      ? JSON.stringify([...text.matchAll(/^(\d+)\. (.*)$/gm)].filter(([, , line]) => words.some(w => line.includes(w))).map(m => Number(m[1])))
+      : JSON.stringify({ action, board });
+  }, { action, board, words });
+  const rows = (page) => page.locator('#review-list .stash-tab-row');
+
+  test('find: looks through boards and Chrome folders, opens what is ticked', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    await stubAi(ctx);
+    await db(messy);
+    await page.evaluate(() => chrome.bookmarks.create({ parentId: '1', title: 'Soup from Chrome', url: 'https://chromesoup.example/' }));
+    await reload();
+    await answers(page, { action: 'find', words: ['Soup'] });
+    await page.keyboard.press('Control+k');
+    await page.fill('#spotlight-input', 'find the soup recipe');
+    await page.locator('.spotlight-item', { hasText: 'Ask Board Tab' }).click();
+    await rows(page).nth(1).waitFor();
+    assert.equal(await rows(page).count(), 2);
+    assert.ok(!JSON.stringify(await page.evaluate(() => window.aiLog)).includes('secret'));
+    await rows(page).filter({ hasText: 'Chrome' }).locator('input').check();
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), page.click('#btn-review-apply')]);
+    await page.waitForFunction(() => chrome.tabs.query({}).then(all => all.some(t => (t.url || t.pendingUrl).includes('chromesoup'))));
+    await tab.close();
+    assert.equal(await page.evaluate(() => window.aiLog.destroyed), 3); // the request, the one batch, its session
+  });
+
+  test('move: shows the links first, moves only what is ticked, can undo', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    await stubAi(ctx);
+    const ids = await db(messy);
+    await db(async (DB, id) => DB.bookmarks.createMany(id, Array.from({ length: 20 }, (_, i) => ({ url: `https://m.example/${i}`, title: 'More ' + i }))), ids.code);
+    await reload();
+    await page.evaluate(() => { window.aiAnswer = () => { throw new Error('not yet'); }; });
+    await answers(page, { action: 'move', board: 3, words: ['Soup', 'Python', 'Recipes', 'More 19'] });
+    await ask(page, 'move the good ones to Food');
+    await rows(page).nth(2).waitFor();
+    const text = (await rows(page).allInnerTexts()).join('\n');
+    assert.match(text, /Soup[\s\S]*Python[\s\S]*More 19/); // the second batch of 20 too
+    assert.ok(!text.includes('Recipes')); // is there already
+    assert.deepEqual(await db(inPage, ids.food), ['Recipes']);
+    await rows(page).filter({ hasText: 'Python' }).locator('input').uncheck();
+    await page.click('#btn-review-apply');
+    await column(page, 'Food').getByText('More 19').waitFor();
+    assert.deepEqual(await db(inPage, ids.food), ['Recipes', 'Soup', 'More 19']);
+    await page.click('#toast button');
+    await column(page, 'Inbox').getByText('Soup').waitFor();
+    assert.deepEqual(await db(inPage, ids.food), ['Recipes']);
+  });
+
+  test('ask: unclear requests, no board, nothing found, and nonsense answers change nothing', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    await stubAi(ctx);
+    await db(messy);
+    await reload();
+    const before = await db(DB => DB.dump());
+    const hint = page.locator('#review-hint');
+    await answers(page, { action: 'other', words: [] });
+    await ask(page, 'what is the weather');
+    await hint.getByText('find the bread recipe').waitFor();
+    await page.click('#btn-review-close');
+    for (const board of [0, 99]) {
+      await answers(page, { action: 'move', board, words: ['Soup'] });
+      await ask(page, 'move soup somewhere');
+      await hint.getByText('which board').waitFor();
+      await page.click('#btn-review-close');
+    }
+    await page.evaluate(() => { window.aiAnswer = (text) => /^1\. /.test(text) ? '[0, 77, "1", null, 2.5]' : '{"action":"find","board":0}'; });
+    await ask(page, 'find a thing please');
+    await hint.getByText('Nothing').waitFor();
+    await page.click('#btn-review-close');
+    assert.deepEqual(await db(DB => DB.dump()), before);
+  });
+
+  test('ask: no AI on this computer, and a download is only started after a click', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    await db(messy);
+    await page.evaluate(() => { delete window.LanguageModel; });
+    await ctx.addInitScript(() => { delete window.LanguageModel; });
+    await reload();
+    await page.keyboard.press('Control+k');
+    await page.fill('#spotlight-input', 'find the soup recipe');
+    assert.equal(await page.locator('.spotlight-item', { hasText: 'Ask Board Tab' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await ask(page, 'find soup');
+    await page.locator('#review-hint', { hasText: "can't run on this computer" }).waitFor();
+
+    await stubAi(ctx, 'downloadable');
+    await reload();
+    await answers(page, { action: 'find', words: ['Soup'] });
+    await ask(page, 'find soup');
+    await page.locator('#review-hint', { hasText: 'has to download' }).waitFor();
+    assert.equal(await page.evaluate(() => window.aiLog.created.length), 0);
+    await page.click('#btn-review-apply');
+    await rows(page).first().waitFor();
+  });
+
+  test('suggest tags: only untagged links, clean tags, ticked ones only, can undo', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    await stubAi(ctx);
+    const ids = await db(messy);
+    await db(async (DB, id) => { const [soup] = await DB.bookmarks.getForPage(id); await DB.bookmarks.save({ ...soup, tags: ['cooking'] }); }, ids.inbox);
+    await reload();
+    await page.evaluate(() => {
+      window.aiAnswer = (text) => {
+        if (text.includes('Broken')) throw new Error('model hiccup');
+        if (text.includes('Python')) return '["#Code", "Machine learning", "code", "third", "fourth"]';
+        if (text.includes('Strange')) return '["  ", 5, null]';
+        return '["odd", "' + 'x'.repeat(200) + '"]';
+      };
+    });
+    await command(page, 'suggest tags inbox');
+    await page.click('#btn-review-apply');
+    await rows(page).nth(1).waitFor();
+    const text = await rows(page).allInnerTexts();
+    assert.equal(text.length, 2);
+    assert.match(text[0], /Python[\s\S]*#code #machine-learning #third/);
+    assert.ok(!text[0].includes('fourth'));
+    assert.match(await page.evaluate(() => window.aiLog.created[0].initialPrompts[0].content), /cooking/); // tags already in use come first
+    await rows(page).nth(1).locator('input').uncheck();
+    await page.click('#btn-review-apply');
+    await column(page, 'Inbox').getByText('#machine-learning').waitFor();
+    const tags = () => db(async (DB, id) => (await DB.bookmarks.getForPage(id)).map(b => (b.tags || []).join()), ids.inbox);
+    assert.deepEqual(await tags(), ['cooking', 'code,machine-learning,third', '', '', '']);
+    await page.click('#toast button');
+    await column(page, 'Inbox').getByText('#machine-learning').waitFor({ state: 'detached' });
+    assert.deepEqual(await tags(), ['cooking', '', '', '', '']);
+  });
+});

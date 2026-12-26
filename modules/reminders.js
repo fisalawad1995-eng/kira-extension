@@ -50,7 +50,7 @@ export const linksOpened = (urls) => { chrome.runtime.sendMessage({ type: 'LINKS
 /** Notice clicks on saved links, also with the middle button or Ctrl. */
 export function watchOpens() {
   const onClick = (e) => {
-    const link = e.button < 2 && !e.defaultPrevented && e.target.closest('a.bookmark-link-content, a.search-result-item');
+    const link = e.button < 2 && !e.defaultPrevented && e.target.closest('a.bookmark-link-content, a.search-result-item, a.review-open');
     if (link) linksOpened([link.href]);
   };
   document.addEventListener('click', onClick);

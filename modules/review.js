@@ -7,10 +7,11 @@ let _running = null; // AbortController of the work in progress
 /**
  * Show one step of a tool.
  * onApply(tickedItems, { signal, progress }) may return the next step to show; without one the window closes.
- * @param {{ title: string, hint: string, applyLabel?: string, onApply?: Function, closeLabel?: string,
+ * With runNow the work starts at once, for when the person already said what they want.
+ * @param {{ title: string, hint: string, applyLabel?: string, onApply?: Function, closeLabel?: string, runNow?: boolean,
  *           items?: { title: string, detail: string, url: string, checked?: boolean }[] }} step
  */
-export function openReview({ title, hint, items = [], applyLabel, onApply, closeLabel = onApply ? 'Cancel' : 'Close' }) {
+export function openReview({ title, hint, items = [], applyLabel, onApply, closeLabel = onApply ? 'Cancel' : 'Close', runNow = false }) {
   closeReview();
   _el('review-title').textContent = title;
   _el('review-hint').textContent = hint;
@@ -54,6 +55,7 @@ export function openReview({ title, hint, items = [], applyLabel, onApply, close
 
   _el('review-modal').classList.remove('hidden');
   _el('review-modal').firstElementChild.focus();
+  if (runNow) applyBtn.click();
 }
 
 /** Ask for one line of text. onSave gets it trimmed, and is not called when it is empty. */

@@ -10,6 +10,7 @@ import { createFaviconImg, getFaviconUrl, maxZIndex, setMaxZIndex } from './boar
 import { search } from './search.js';
 import { askText } from './review.js';
 import { linksOpened } from './reminders.js';
+import { aiState } from './ai.js';
 import { CARD_TYPES, addCard, drawTodos, newTodo } from './cards.js';
 import { say, offerUndo } from './undo.js';
 
@@ -641,6 +642,8 @@ export function initSpotlightAndShortcuts(actions) {
 
   let activeIndex = 0;
   let currentItems = [];
+  let canAsk = false;
+  aiState().then(state => { canAsk = state !== 'unavailable'; });
 
   const getCommands = () => [
     {
@@ -743,6 +746,18 @@ export function initSpotlightAndShortcuts(actions) {
       subtitle: 'Save all boards, links, notes and settings to one file',
       run: actions.onBackup
     },
+    {
+      type: 'command',
+      icon: '💬',
+      title: 'Ask Board Tab',
+      subtitle: 'Find or move links in your own words, with AI on this computer',
+      run: () => askText({
+        title: 'Ask Board Tab',
+        label: 'What do you want?',
+        placeholder: 'find the bread recipe  or  move video links to Play',
+        onSave: actions.onAsk
+      })
+    },
     ...CARD_TYPES.map(({ type, icon, name }) => ({
       type: 'command',
       icon,
@@ -769,6 +784,13 @@ export function initSpotlightAndShortcuts(actions) {
         title: `Sort "${b.title}" with AI`,
         subtitle: 'Suggest a better board for each link, on this computer',
         run: () => actions.onSortWithAi(b.colEl.dataset.boardId, b.title)
+      },
+      {
+        type: 'command',
+        icon: '🏷️',
+        title: `Suggest tags for "${b.title}" with AI`,
+        subtitle: 'For links without a tag, on this computer',
+        run: () => actions.onSuggestTags(b.colEl.dataset.boardId, b.title)
       }
     ]);
 
@@ -850,6 +872,9 @@ export function initSpotlightAndShortcuts(actions) {
       const matchingBoards = getBoardEntries().filter(b => b.title.toLowerCase().includes(qLower)).slice(0, 3);
       const matchingCmds = getCommands().filter(c => c.title.toLowerCase().includes(qLower)).slice(0, 3);
       currentItems = [...bkResults, ...matchingBoards, ...matchingCmds];
+      if (canAsk && q.split(/\s+/).length >= 3) { // sounds like a sentence
+        currentItems.push({ type: 'command', icon: '💬', title: `Ask Board Tab: “${q}”`, subtitle: 'Find or move links with AI on this computer', run: () => actions.onAsk(q) });
+      }
     }
 
     if (currentItems.length === 0) {
