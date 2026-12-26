@@ -1,11 +1,11 @@
 // Board Tab — Updates
-// Shows a newer release (found by release.js) and installs it, only after a click: it writes the new files into its own folder and restarts.
+// Shows a newer version (found by release.js) and installs it, only after a click: it writes the new files into its own folder and restarts.
 // Boards are not in that folder, so they stay as they are.
 
 import { DB } from '../db/indexeddb.js';
 import { openReview } from './review.js';
 import { say } from './undo.js';
-import { REPO, DAY, RUNNING, remember, findUpdate, ask } from './release.js';
+import { API, RAW, DAY, RUNNING, remember, findUpdate, ask } from './release.js';
 
 const NOT_THE_APP = /^(docs|tests)\/|(^|\/)\./; // files of the project that are not needed to run
 const NAME = chrome.runtime.getManifest().name;
@@ -98,10 +98,9 @@ async function _isRunningFrom(folder) {
   }
 }
 
-async function _install({ version, tag }, folder, { signal, progress }) {
+async function _install({ commit }, folder, { signal, progress }) {
   progress('Looking at the new version…');
-  const ref = encodeURIComponent(tag);
-  const { tree } = await (await ask(`https://api.github.com/repos/${REPO}/git/trees/${ref}?recursive=1`, { signal })).json();
+  const { tree } = await (await ask(`${API}/git/trees/${commit}?recursive=1`, { signal })).json();
 
   // Everything is here and checked before the first file is replaced
   const changes = [];
@@ -110,14 +109,9 @@ async function _install({ version, tag }, folder, { signal, progress }) {
     const old = await _read(folder, path);
     if (old && await _gitHash(old) === sha) continue;
     progress(`Downloading ${path}…`);
-    const url = `https://raw.githubusercontent.com/${REPO}/${ref}/${path.split('/').map(encodeURIComponent).join('/')}`;
-    const data = await (await ask(url, { signal })).arrayBuffer();
+    const data = await (await ask(`${RAW}/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`, { signal })).arrayBuffer();
     if (await _gitHash(data) !== sha) throw new Error('A file did not arrive as it should. Nothing has changed, try again.');
     changes.push({ path, old, data });
-  }
-  const manifest = changes.find(c => c.path === 'manifest.json');
-  if (!manifest || JSON.parse(new TextDecoder().decode(manifest.data)).version !== version) {
-    throw new Error('This update is not complete on GitHub yet. Nothing has changed, try again later.');
   }
   signal.throwIfAborted();
 
