@@ -15,6 +15,9 @@
     "*://suggestqueries.google.com/*",
     "*://*.open-meteo.com/*"
   ],
+  "optional_host_permissions": [
+    "*://*/*"
+  ],
   "background": {
     "service_worker": "background/service-worker.js",
     "type": "module"

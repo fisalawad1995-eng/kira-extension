@@ -245,6 +245,24 @@
   </div>
 
   <!-- ══════════════════════════════
+       REVIEW MODAL (Ctrl+K tools)
+  ══════════════════════════════ -->
+  <div id="review-modal" class="modal hidden">
+    <div class="custom-link-content" role="dialog" aria-labelledby="review-title" tabindex="-1">
+      <div class="stash-modal-header">
+        <h3 id="review-title"></h3>
+        <button id="btn-review-all" class="scratchpad-mini-btn"></button>
+      </div>
+      <div id="review-hint" class="review-hint" aria-live="polite"></div>
+      <div id="review-list" class="stash-tabs-list review-list"></div>
+      <div class="modal-buttons">
+        <button id="btn-review-apply" class="btn-purple"></button>
+        <button id="btn-review-close" class="btn-cancel-red"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════
        SELECTED LINKS BAR
   ══════════════════════════════ -->
   <div id="selection-bar" class="selection-bar hidden" role="toolbar" aria-label="Selected links">
@@ -406,7 +424,7 @@
       <div class="section-content">
         <div class="settings-toggle-desc">All boards, links, notes and settings in one file. Chrome's own bookmarks are not included.</div>
         <div style="display:flex;gap:8px;margin-top:8px;">
-          <button class="btn-outline" id="btn-backup" style="flex:1;font-size:12px;padding:6px 12px;">Back Up Now</button>
+          <button class="btn-outline" id="btn-backup" style="flex:1;font-size:12px;padding:6px 12px;">Backup Now</button>
           <button class="btn-outline" id="btn-restore-backup" style="flex:1;font-size:12px;padding:6px 12px;">Restore Backup</button>
         </div>
       </div>

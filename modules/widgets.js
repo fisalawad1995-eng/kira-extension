@@ -716,8 +716,40 @@ export function initSpotlightAndShortcuts(actions) {
       subtitle: 'Restore or permanently delete trashed items',
       shortcut: '',
       run: () => actions.onOpenTrash && actions.onOpenTrash()
+    },
+    {
+      type: 'command',
+      icon: '👯',
+      title: 'Find Duplicate Links',
+      subtitle: 'See links saved more than once and clean them up',
+      run: actions.onFindDuplicates
+    },
+    {
+      type: 'command',
+      icon: '💔',
+      title: 'Find Dead Links',
+      subtitle: 'See links whose page is gone',
+      run: actions.onFindDeadLinks
+    },
+    {
+      type: 'command',
+      icon: '💾',
+      title: 'Backup Now',
+      subtitle: 'Save all boards, links, notes and settings to one file',
+      run: actions.onBackup
     }
   ];
+
+  // Per-board commands: only listed after ">", so they do not crowd normal results
+  const getBoardCommands = () => getBoardEntries()
+    .filter(b => b.colEl.dataset.boardId)
+    .flatMap(b => ['name', 'newest'].map(by => ({
+      type: 'command',
+      icon: '↕️',
+      title: `Sort "${b.title}" by ${by}`,
+      subtitle: 'Reorder the links on every page of this board',
+      run: () => actions.onSortBoard(b.colEl.dataset.boardId, b.title, by)
+    })));
 
   const getBoardEntries = () => {
     const cols = [...document.querySelectorAll('.board-column')];
@@ -771,10 +803,11 @@ export function initSpotlightAndShortcuts(actions) {
         ...getBoardEntries().slice(0, 4)
       ];
     } else if (q.startsWith('>')) {
-      const cmdQuery = q.slice(1).trim().toLowerCase();
-      currentItems = getCommands().filter(c =>
-        c.title.toLowerCase().includes(cmdQuery) || c.subtitle.toLowerCase().includes(cmdQuery)
-      );
+      const words = q.slice(1).trim().toLowerCase().split(/\s+/);
+      currentItems = [...getCommands(), ...getBoardCommands()].filter(c => {
+        const text = `${c.title} ${c.subtitle}`.toLowerCase();
+        return words.every(w => text.includes(w));
+      });
     } else if (q.startsWith('#')) {
       const boardQuery = q.slice(1).trim().toLowerCase();
       currentItems = getBoardEntries().filter(b =>

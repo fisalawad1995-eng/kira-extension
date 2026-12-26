@@ -3,6 +3,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
@@ -31,6 +32,7 @@ async function open(t, { ext = EXT } = {}) {
   // Run a function in the page with the extension's database: db((DB, arg) => …, arg)
   const db = (fn, arg) => page.evaluate(
     `import('/db/indexeddb.js').then(({ DB }) => (${fn})(DB, ${JSON.stringify(arg)}))`);
+  await page.waitForFunction(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('has_seen_onboarding')));
   const reload = async () => { await page.reload(); await page.waitForSelector('#workspace-container > *'); };
   return { ctx, base, page, db, reload, errors, dialogs };
 }
@@ -359,5 +361,150 @@ describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
     await page.click('#selection-bar [data-act="open"]');
     await page.waitForTimeout(400);
     assert.equal(ctx.pages().length, tabs + 2);
+  });
+});
+
+// A copy of the extension with extra manifest entries, for permissions a test cannot click "Allow" on
+function extensionWith(t, extra) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boardtab-ext-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const part of ['background', 'db', 'icons', 'modules', 'newtab', 'popup']) fs.cpSync(path.join(EXT, part), path.join(dir, part), { recursive: true });
+  const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+  for (const key in extra) manifest[key] = [...(manifest[key] || []), ...extra[key]];
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
+  return dir;
+}
+
+async function localSite(t, routes) {
+  const server = http.createServer((req, res) => {
+    const [status, body = '', headers = {}] = routes[req.url] || [404];
+    if (!status) return; // never answers
+    res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(body);
+  });
+  await new Promise(r => server.listen(0, 'localhost', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return `http://localhost:${server.address().port}`;
+}
+
+const command = async (page, text) => {
+  await page.keyboard.press('Control+k');
+  await page.fill('#spotlight-input', '>' + text);
+  await page.keyboard.press('Enter');
+};
+
+describe('4. Ctrl+K tools', { concurrency: 4 }, () => {
+  test('duplicate links: keeps the copy with a note, moves the rest to Trash', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(async (DB) => {
+      const b = await DB.boards.create('Work');
+      const p = await DB.pages.create(b.id, 'General');
+      const add = (url, title, extra) => DB.bookmarks.create(p.id, { url, title, ...extra });
+      await add('https://same.example/', 'Oldest');
+      await add('https://same.example', 'With note', { description: 'keep me' });
+      await add('https://same.example/other', 'Different page');
+    });
+    await reload();
+    await command(page, 'duplicate');
+    await page.locator('#review-list .stash-tab-row').first().waitFor();
+    assert.equal(await page.locator('#review-list .stash-tab-row').count(), 2);
+    await page.click('#btn-review-apply');
+    await page.locator('.bookmark-item', { hasText: 'Oldest' }).waitFor({ state: 'detached' });
+    assert.deepEqual((await db(DB => DB.bookmarks.getTrashed())).map(b => b.title), ['Oldest']);
+  });
+
+  test('dead links: finds missing pages, asks permission first, removes only what is ticked', async (t) => {
+    const site = await localSite(t, { '/ok': [200], '/moved': [302, '', { location: '/ok' }], '/broken': [500] });
+    const { page, db, reload } = await open(t, { ext: extensionWith(t, { host_permissions: ['http://localhost/*'] }) });
+    await db(async (DB, site) => {
+      const b = await DB.boards.create('Work');
+      const p = await DB.pages.create(b.id, 'General');
+      await DB.bookmarks.createMany(p.id, [
+        ...['ok', 'moved', 'broken', 'gone'].map(n => ({ url: `${site}/${n}`, title: n })),
+        { url: 'http://localhost:1/', title: 'silent' }, { url: 'chrome://settings/', title: 'internal' }
+      ]);
+    }, site);
+    await reload();
+    await page.evaluate(() => {
+      window.asked = [];
+      chrome.permissions.request = async (p) => { window.asked.push(['request', ...p.origins]); return true; };
+      chrome.permissions.remove = async (p) => { window.asked.push(['remove', ...p.origins]); return true; };
+    });
+    await command(page, 'dead links');
+    assert.deepEqual(await page.evaluate(() => window.asked), []);
+    await page.click('#btn-review-apply');
+    await page.locator('#review-list .stash-tab-row').first().waitFor();
+    const rows = await page.locator('#review-list .stash-tab-row').allInnerTexts();
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /gone[\s\S]*Page not found/);
+    assert.match(rows[1], /silent[\s\S]*Could not reach/);
+    assert.equal(await page.locator('#review-list input:checked').count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.asked), [['request', '*://*/*'], ['remove', '*://*/*']]);
+
+    await page.locator('#review-list input').first().check();
+    await page.click('#btn-review-apply');
+    await page.locator('.bookmark-item', { hasText: 'gone' }).waitFor({ state: 'detached' });
+    assert.deepEqual((await db(DB => DB.bookmarks.getTrashed())).map(b => b.title), ['gone']);
+  });
+
+  test('dead links: no connection does not call every link dead', async (t) => {
+    const { page, db, reload } = await open(t, { ext: extensionWith(t, { host_permissions: ['http://localhost/*'] }) });
+    await db(async (DB) => {
+      const b = await DB.boards.create('Work');
+      const p = await DB.pages.create(b.id, 'General');
+      await DB.bookmarks.createMany(p.id, [1, 2].map(n => ({ url: `http://localhost:1/${n}`, title: 'L' + n })));
+    });
+    await reload();
+    await page.evaluate(() => { chrome.permissions.request = chrome.permissions.remove = async () => true; });
+    await command(page, 'dead links');
+    await page.click('#btn-review-apply');
+    await page.getByText(/check your internet connection/i).waitFor();
+    assert.equal(await page.locator('#review-list .stash-tab-row').count(), 0);
+  });
+
+  test('dead links: Esc stops the check and gives the permission back', async (t) => {
+    const site = await localSite(t, { '/slow': [null] });
+    const { page, db, reload } = await open(t, { ext: extensionWith(t, { host_permissions: ['http://localhost/*'] }) });
+    await db(async (DB, site) => {
+      const b = await DB.boards.create('Work');
+      const p = await DB.pages.create(b.id, 'General');
+      await DB.bookmarks.createMany(p.id, [{ url: `${site}/slow`, title: 'Slow' }]);
+    }, site);
+    await reload();
+    await page.evaluate(() => {
+      chrome.permissions.request = async () => true;
+      chrome.permissions.remove = async () => { window.removed = true; return true; };
+    });
+    await command(page, 'dead links');
+    await page.click('#btn-review-apply');
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.removed);
+    assert.ok(await page.locator('#review-modal').isHidden());
+  });
+
+  test('sort one board by name or newest', async (t) => {
+    const { page, db, reload } = await open(t);
+    const pageId = await db(async (DB) => {
+      const b = await DB.boards.create('Work');
+      const p = await DB.pages.create(b.id, 'General');
+      const rows = await DB.bookmarks.createMany(p.id, ['Item 10', 'apple', 'Item 9'].map(title => ({ url: 'https://s.example/' + title, title })));
+      for (const [i, bk] of rows.entries()) await DB.bookmarks.save({ ...bk, created_at: 1000 + i });
+      return p.id;
+    });
+    await reload();
+    const order = () => page.locator('.bookmark-title').allTextContents();
+    await command(page, 'sort work name');
+    await page.waitForFunction(() => document.querySelector('.bookmark-title').textContent === 'apple');
+    assert.deepEqual(await order(), ['apple', 'Item 9', 'Item 10']);
+    await command(page, 'sort work newest');
+    await page.waitForFunction(() => document.querySelector('.bookmark-title').textContent === 'Item 9');
+    assert.deepEqual(await order(), ['Item 9', 'apple', 'Item 10']);
+    assert.ok(pageId);
+  });
+
+  test('back up now downloads the backup', async (t) => {
+    const { page } = await open(t);
+    const [download] = await Promise.all([page.waitForEvent('download'), command(page, 'backup now')]);
+    assert.match(download.suggestedFilename(), /^BoardTab_backup_/);
   });
 });

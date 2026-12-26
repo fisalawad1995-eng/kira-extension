@@ -4,6 +4,8 @@
 import { init as initDB, DB, onExternalChange } from '../db/indexeddb.js';
 import { buildSearchIndex, search, parseTags } from '../modules/search.js';
 import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
+import { closeReview } from '../modules/review.js';
+import { findDuplicates, findDeadLinks, sortBoard } from '../modules/tools.js';
 import {
   buildBoardColumn, buildFolderColumn,
   loadBoardPositions, setMaxZIndex, layoutMode, setLayoutMode, loadColumnOrder, getFaviconUrl, createFaviconImg,
@@ -203,7 +205,12 @@ let activeBoardId = null;   // tracks the board column last interacted with
     },
     onOpenImport: () => btnImport.click(),
     onOpenTrash: () => btnTrash.click(),
+    onFindDuplicates: findDuplicates,
+    onFindDeadLinks: findDeadLinks,
+    onSortBoard: sortBoard,
+    onBackup: exportAll,
     onEscapeAll: () => {
+      closeReview();
       document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden'));
       settingsPanel.classList.add('hidden');
       trashPanel.classList.add('hidden');
@@ -595,6 +602,8 @@ document.getElementById('btn-save-details').addEventListener('click', async () =
   renderAll();
 });
 detailsTags.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('btn-save-details').click(); });
+
+document.getElementById('btn-review-close').addEventListener('click', closeReview);
 
 // ─────────────────────────────────────────────
 // SMART SEARCH

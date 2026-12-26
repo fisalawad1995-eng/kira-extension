@@ -2238,6 +2238,31 @@ body:not([data-theme="light"]) .bookmark-select {
       text-overflow: ellipsis;
     }
 
+    .review-hint {
+      font-size: var(--font-size-sm);
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .review-list {
+      max-height: 45vh;
+    }
+
+    .review-open {
+      flex-shrink: 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    #review-modal .custom-link-content:focus {
+      outline: none;
+    }
+
+    #btn-review-apply:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
     .stash-close-option {
       display: flex;
       align-items: center;
