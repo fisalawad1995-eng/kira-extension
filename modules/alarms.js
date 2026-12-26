@@ -12,7 +12,7 @@ export async function syncAlarms() {
   }
   for (const { id, at, rung } of (await DB.settings.get('reminders')) || []) if (!rung) wanted.set(`reminder:${id}`, at);
 
-  const stale = (await chrome.alarms.getAll()).filter(a => wanted.get(a.name) !== a.scheduledTime);
+  const stale = (await chrome.alarms.getAll()).filter(a => a.name !== 'update' && wanted.get(a.name) !== a.scheduledTime);
   await Promise.all(stale.map(a => chrome.alarms.clear(a.name)));
   await Promise.all([...wanted].map(([name, when]) => chrome.alarms.create(name, { when })));
 }
@@ -22,12 +22,12 @@ export async function ring(name) {
   const [kind, id] = name.split(/:(.*)/s);
   if (kind === 'timer') {
     const card = ((await DB.settings.get('cards')) || []).find(c => c.id === id);
-    if (card) _notify(name, card.title, 'Time is up. Take a short break.');
+    if (card) notify(name, card.title, 'Time is up. Take a short break.');
   }
   if (kind === 'reminder') {
     await DB.settings.update('reminders', all => (all || []).map(r => r.id === id ? { ...r, rung: true } : r));
     const reminder = (await getReminders()).find(r => r.id === id);
-    if (reminder) _notify(name, reminder.title, 'You asked for a reminder. Click to open the page.', true);
+    if (reminder) notify(name, reminder.title, 'You asked for a reminder. Click to open the page.', true);
   }
 }
 
@@ -36,7 +36,7 @@ export async function answer(name) {
   chrome.notifications.clear(name);
   const reminder = (await getReminders()).find(r => `reminder:${r.id}` === name);
   if (!reminder) return;
-  await chrome.tabs.create({ url: reminder.url }).catch(() => chrome.windows.create({ url: reminder.url })); // no window open
+  await openTab(reminder.url);
   await countOpens([reminder.url]);
 }
 
@@ -84,6 +84,13 @@ export async function countOpens(urls) {
   for (const { id, rung, url } of await getReminders()) if (rung && opened.has(urlKey(url))) await putReminder(id, null);
 }
 
-function _notify(id, title, message, requireInteraction = false) {
+/** Open a page after a click on a notification, in front of whatever the person is doing. */
+export async function openTab(url) {
+  const tab = await chrome.tabs.create({ url }).catch(() => null);
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true });
+  else await chrome.windows.create({ url }); // no window open
+}
+
+export function notify(id, title, message, requireInteraction = false) {
   chrome.notifications.create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message, requireInteraction });
 }

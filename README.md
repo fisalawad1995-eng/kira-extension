@@ -10,6 +10,12 @@ Your new tab as a visual bookmark workspace. This guide covers every feature.
 
 ---
 
+## New in 3.2
+
+- **A notification when an update is ready**, also when no Board Tab is open. It comes once for each new version. Click it to open Board Tab, see what is new and update. Chrome has to be running, and notifications for Chrome have to be allowed on the computer.
+
+---
+
 ## New in 3.1
 
 - **Updates from GitHub with one click.** Once a day Board Tab asks GitHub if there is a new release and shows what is new. *Update now* downloads the changed files, checks them, replaces them and restarts. *Later* hides it for a day. *Settings › Updates* checks right away.
@@ -17,7 +23,7 @@ Your new tab as a visual bookmark workspace. This guide covers every feature.
   - If the internet stops or a file is damaged, nothing is replaced. Boards, links and settings are not in that folder and stay as they are.
   - Asking GitHub sends nothing about you or your links.
 
-**Launch an update for all computers:** the new version has to be on `main` with a higher `"version"` in `manifest.json`. Then [make a release](https://github.com/fisalawad1995-eng/kira-extension/releases/new) with the tag `v` and that same version, for example `v3.2.0`. The text of the release is what people see. The repository has to stay public.
+**Launch an update for all computers:** the new version has to be on `main` with a higher `"version"` in `manifest.json`. Then [make a release](https://github.com/fisalawad1995-eng/kira-extension/releases/new) with the tag `v` and that same version, for example `v3.3.0`. The text of the release is what people see. Computers notice it within about a day, or right away with *Settings › Updates*. The repository has to stay public.
 
 ---
 
