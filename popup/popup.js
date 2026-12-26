@@ -648,6 +648,11 @@ function onKeyDown(e) {
     els.btnSave.addEventListener('click', save);
     els.btnCancel.addEventListener('click', () => window.close());
     els.btnStash.addEventListener('click', stash);
+    if (state.tab.windowId == null) $('btn-side-panel').classList.add('hidden');
+    $('btn-side-panel').addEventListener('click', async () => {
+      await chrome.sidePanel.open({ windowId: state.tab.windowId });
+      window.close();
+    });
     els.undoBtn.addEventListener('click', undo);
     els.doneBtn.addEventListener('click', finish);
     document.addEventListener('keydown', onKeyDown);

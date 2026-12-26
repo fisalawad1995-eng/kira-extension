@@ -3,7 +3,7 @@
 
 import { DB } from '../db/indexeddb.js';
 import { parseTags } from './search.js';
-import { openLinks } from './boards.js';
+import { openLinks, pageOptions } from './boards.js';
 import { askText } from './review.js';
 import { trackLinks } from './undo.js';
 
@@ -105,13 +105,5 @@ function _renderBar() {
 }
 
 async function _fillMoveTargets() {
-  const select = document.getElementById('selection-move');
-  const groups = [];
-  for (const board of await DB.boards.getAll()) {
-    const group = document.createElement('optgroup');
-    group.label = board.title;
-    for (const page of await DB.pages.getForBoard(board.id)) group.append(new Option(page.title, page.id));
-    groups.push(group);
-  }
-  select.replaceChildren(new Option('Move to…', ''), ...groups);
+  document.getElementById('selection-move').replaceChildren(new Option('Move to…', ''), ...await pageOptions());
 }

@@ -2,7 +2,7 @@
 // Central orchestrator: wires all modules, handles UI events, renders workspace.
 
 import { init as initDB, DB, onExternalChange } from '../db/indexeddb.js';
-import { buildSearchIndex, search, parseTags } from '../modules/search.js';
+import { refreshSearchIndex, getNativeFolders, search, parseTags } from '../modules/search.js';
 import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
 import { openReview, closeReview, askText } from '../modules/review.js';
 import { say, offerUndo } from '../modules/undo.js';
@@ -159,7 +159,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
 
   await renderAll();
   await renderWallpaperGallery();
-  _refreshSearchIndex();
+  refreshSearchIndex();
   const [own, chromes] = await Promise.all([DB.bookmarks.getAll(), chrome.bookmarks.search({})]);
   cleanPictures([...own, ...chromes].map(b => b.url));
 
@@ -208,6 +208,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
     onSortBoard: sortBoard,
     onSortWithAi: sortWithAi,
     onBackup: exportAll,
+    onOpenSidePanel: async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }),
     onEscapeAll: () => {
       closeReview();
       document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden'));
@@ -259,7 +260,7 @@ async function renderAll() {
   ]);
 
   // Native bookmark folders
-  const nativeFolders = await _getNativeFolders();
+  const nativeFolders = await getNativeFolders();
   const cards = await buildCards();
 
   if (!boards.length && !nativeFolders.length && !cards.length) {
@@ -291,7 +292,7 @@ async function renderAll() {
       },
       onRefresh: renderAll,
       onReorder: renderAll,
-      onRenamed: _refreshSearchIndex,
+      onRenamed: refreshSearchIndex,
       accentColor: folderAccents[folder.id] || null,
       onSelectAccent: async (hex) => {
         const current = (await DB.settings.get('folder_accents')) || {};
@@ -325,7 +326,7 @@ async function renderAll() {
       onImportJson: () => importJsonInput.click(),
       onRefresh: renderAll,
       onReorder: renderAll,
-      onRenamed: _refreshSearchIndex
+      onRenamed: refreshSearchIndex
     });
     allColumns.push({ id: board.id, el });
   }
@@ -384,33 +385,8 @@ async function renderAll() {
   workspace.scrollLeft = scrollLeft;
   if (typingIn) typingIn.focus({ preventScroll: true });
   pruneSelection();
-  _refreshSearchIndex();
+  refreshSearchIndex();
   window.dispatchEvent(new CustomEvent('boardtab:rendered'));
-}
-
-// ─────────────────────────────────────────────
-// NATIVE BOOKMARK FOLDERS
-// ─────────────────────────────────────────────
-async function _getNativeFolders() {
-  const [hiddenFolders, showEmpty] = await Promise.all([
-    DB.settings.get('hidden_folders').then(res => res || []),
-    DB.settings.get('show_empty_folders').then(res => res || false)
-  ]);
-
-  return new Promise(resolve => {
-    chrome.bookmarks.getTree(tree => {
-      if (!tree || !tree[0]) { resolve([]); return; }
-      const rootFolders = tree[0].children || [];
-      const filtered = rootFolders.filter(f => {
-        if (!f.children) return false;
-        if (hiddenFolders.includes(f.id)) return false;
-        const hasBookmarks = f.children.some(c => c.url);
-        if (!hasBookmarks && !showEmpty) return false;
-        return true;
-      });
-      resolve(filtered);
-    });
-  });
 }
 
 // ─────────────────────────────────────────────
@@ -594,65 +570,6 @@ document.getElementById('btn-review-close').addEventListener('click', closeRevie
 // ─────────────────────────────────────────────
 // SMART SEARCH
 // ─────────────────────────────────────────────
-async function _refreshSearchIndex() {
-  const customBookmarks = await DB.bookmarks.getAllActive();
-  const nativeFolders = await _getNativeFolders();
-  const { pageMap, boardMap } = await _buildMaps();
-
-  const formattedCustom = customBookmarks.map(bk => ({
-    id: bk.id,
-    page_id: bk.page_id,
-    board_id: pageMap[bk.page_id]?.board_id ?? '',
-    title: bk.title,
-    url: bk.url,
-    favicon: bk.favicon || '',
-    board_title: boardMap[pageMap[bk.page_id]?.board_id]?.title || 'Board',
-    page_title: pageMap[bk.page_id]?.title || 'Page',
-    tags: bk.tags || [],
-    description: bk.description || ''
-  }));
-
-  const formattedNative = [];
-  function recurseNative(folders, parentTitle) {
-    for (const folder of folders) {
-      const folderTitle = folder.title || parentTitle || 'Bookmarks';
-      (folder.children || []).forEach(child => {
-        if (child.url) {
-          formattedNative.push({
-            id: child.id,
-            page_id: folder.id,
-            board_id: folder.id,
-            title: child.title || child.url,
-            url: child.url,
-            favicon: '',
-            board_title: folderTitle,
-            page_title: 'Folder',
-            tags: []
-          });
-        } else if (child.children) {
-          recurseNative([child], folderTitle);
-        }
-      });
-    }
-  }
-  recurseNative(nativeFolders, '');
-
-  buildSearchIndex([...formattedCustom, ...formattedNative]);
-}
-
-async function _buildMaps() {
-  const boards = await DB.boards.getAll();
-  const boardMap = {};
-  boards.forEach(b => { boardMap[b.id] = { title: b.title }; });
-
-  const pageMap = {};
-  for (const board of boards) {
-    const pages = await DB.pages.getForBoard(board.id);
-    pages.forEach(p => { pageMap[p.id] = { title: p.title, board_id: board.id }; });
-  }
-  return { pageMap, boardMap };
-}
-
 searchInput.addEventListener('input', () => {
   clearTimeout(searchDebounce);
   searchDebounce = setTimeout(_runSearch, 150);

@@ -429,12 +429,15 @@ export function initSessionStash(onRefreshWorkspace) {
 
   let currentStashingTabs = [];
 
-  const getStashableTabs = () => {
+  const stashSource = document.getElementById('stash-source');
+
+  const getStashableTabs = (query = { currentWindow: true }) => {
     return new Promise((resolve) => {
       if (!chrome?.tabs?.query) { resolve([]); return; }
-      chrome.tabs.query({ currentWindow: true }, (tabs) => {
+      chrome.tabs.query(query, (tabs) => {
         const extUrl = chrome.runtime.getURL('');
-        const filtered = (tabs || []).filter(t => {
+        // A tab that is still loading has its address in pendingUrl
+        const filtered = (tabs || []).map(t => ({ ...t, url: t.url || t.pendingUrl })).filter(t => {
           if (!t.url) return false;
           if (t.url.startsWith('chrome://newtab') || t.url.startsWith('edge://newtab')) return false;
           if (t.url.startsWith(extUrl)) return false;
@@ -494,10 +497,32 @@ export function initSessionStash(onRefreshWorkspace) {
       });
     }
 
-    // Render tab checklist
+    // This window, or one tab group of any window
+    const groups = await chrome.tabGroups.query({});
+    const options = await Promise.all(groups.map(async ({ id, title, color }) => {
+      const name = title || `${color} group`;
+      const option = new Option(`${name} (${(await getStashableTabs({ groupId: id })).length})`, id);
+      option.dataset.name = name;
+      return option;
+    }));
+    stashSource.replaceChildren(new Option(`This window (${currentStashingTabs.length})`, ''), ...options);
+    stashSource.parentElement.classList.toggle('hidden', !groups.length);
+
+    renderStashList();
+    stashModal.classList.remove('hidden');
+  });
+
+  stashSource.addEventListener('change', async () => {
+    const { value, selectedOptions: [{ dataset: { name } }] } = stashSource;
+    currentStashingTabs = await getStashableTabs(value ? { groupId: Number(value) } : undefined);
+    if (name) stashBoardTitleInput.value = stashPageTitleInput.value = name;
+    renderStashList();
+  });
+
+  const renderStashList = () => {
     stashTabList.innerHTML = '';
     if (currentStashingTabs.length === 0) {
-      stashTabList.innerHTML = '<div class="stash-empty-msg">No other open tabs in this window to stash!</div>';
+      stashTabList.innerHTML = '<div class="stash-empty-msg">No open tabs here to stash!</div>';
       btnConfirmStash.disabled = true;
     } else {
       btnConfirmStash.disabled = false;
@@ -526,9 +551,7 @@ export function initSessionStash(onRefreshWorkspace) {
         stashTabList.appendChild(row);
       });
     }
-
-    stashModal.classList.remove('hidden');
-  });
+  };
 
   // Select All / Deselect All
   if (stashSelectAllBtn) {
@@ -638,6 +661,13 @@ export function initSpotlightAndShortcuts(actions) {
       subtitle: 'Save open tabs in this window into a board',
       shortcut: 'S',
       run: () => actions.onStashTabs && actions.onStashTabs()
+    },
+    {
+      type: 'command',
+      icon: '📌',
+      title: 'Open the Side Panel',
+      subtitle: 'Keep your boards beside any page',
+      run: actions.onOpenSidePanel
     },
     {
       type: 'command',

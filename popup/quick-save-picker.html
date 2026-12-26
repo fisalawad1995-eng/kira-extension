@@ -277,6 +277,8 @@
       transition: background 0.15s;
     }
     .btn-cancel:hover { background: rgba(255,107,107,0.1); }
+    .btn-beside { border-color: rgba(255,255,255,0.15); color: inherit; }
+    .btn-beside:hover { background: rgba(255,255,255,0.08); }
 
     /* Stash */
     .stash-box {
@@ -436,6 +438,8 @@
       </div>
       <label class="check-row"><input type="checkbox" id="stash-close-check"> Close stashed tabs</label>
     </div>
+
+    <button class="btn-cancel btn-beside" id="btn-side-panel">Open Board Tab beside this page</button>
 
     <div class="shortcut-hint">Enter save · Esc cancel · Alt+↑/↓ board · Alt+Shift+S open</div>
   </div>

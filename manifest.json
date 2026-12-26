@@ -13,7 +13,9 @@
     "activeTab",
     "scripting",
     "alarms",
-    "notifications"
+    "notifications",
+    "sidePanel",
+    "tabGroups"
   ],
   "host_permissions": [
     "*://suggestqueries.google.com/*",
@@ -41,6 +43,9 @@
       },
       "description": "Quick Save active tab to Board Tab"
     }
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
   },
   "chrome_url_overrides": {
     "newtab": "newtab/index.html"

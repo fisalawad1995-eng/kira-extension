@@ -387,7 +387,7 @@ describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
 function extensionWith(t, extra) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boardtab-ext-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  for (const part of ['background', 'db', 'icons', 'modules', 'newtab', 'popup']) fs.cpSync(path.join(EXT, part), path.join(dir, part), { recursive: true });
+  for (const part of ['background', 'db', 'icons', 'modules', 'newtab', 'popup', 'sidepanel']) fs.cpSync(path.join(EXT, part), path.join(dir, part), { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
   for (const key in extra) manifest[key] = [...(manifest[key] || []), ...extra[key]];
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
@@ -1134,5 +1134,99 @@ describe('8. picture boards', { concurrency: 4 }, () => {
     await page.waitForFunction(() => chrome.storage.local.get('pic:https://gone.example/').then(r => !Object.keys(r).length));
     assert.deepEqual(Object.keys(await pictures(page)).sort(), ['pic:https://alpha.example/', 'pic:https://beta.example/']);
     assert.equal(await page.evaluate(() => chrome.storage.local.get('other').then(r => r.other)), 1);
+  });
+});
+
+describe('9. side panel and tab groups', { concurrency: 4 }, () => {
+  // The panel's page in a background tab, with a web page in front of it
+  const openPanel = async (t, options) => {
+    const site = await localSite(t, { '/a': [200, '<title>Bread at home</title>'], '/b': [200, '<title>Second page</title>'] });
+    const all = await open(t, options);
+    const ids = await all.db(seed);
+    await all.reload();
+    const panel = await all.ctx.newPage();
+    panel.on('pageerror', e => all.errors.push(e.message));
+    await panel.goto(`${all.base}/sidepanel/index.html`);
+    const tab = await all.ctx.newPage();
+    await tab.goto(`${site}/a`);
+    await tab.bringToFront();
+    await panel.locator('#this-title', { hasText: 'Bread at home' }).waitFor();
+    return { ...all, site, ids, panel, tab };
+  };
+
+  test('the panel adds the page in front of it with one click, and can undo', async (t) => {
+    const { panel, page, tab, db, ids, site, errors } = await openPanel(t, { ext: extensionWith(t, { host_permissions: ['<all_urls>'] }) });
+    await panel.selectOption('#target', { label: 'Work › Second' });
+    await panel.click('#btn-add');
+    await panel.locator('#this-place', { hasText: 'Work › Second' }).waitFor();
+    await panel.locator('.panel-list a', { hasText: 'Bread at home' }).waitFor({ state: 'attached' });
+    await page.locator('.bookmark-item', { hasText: 'Bread at home' }).waitFor({ state: 'attached' }); // the open Board Tab page follows
+    assert.equal(Object.keys(await panel.evaluate(() => chrome.storage.local.get(null))).filter(k => k.startsWith('pic:')).length, 1);
+
+    await panel.click('#toast button');
+    await panel.locator('.panel-list a', { hasText: 'Bread at home' }).waitFor({ state: 'detached' });
+    assert.ok(await panel.locator('#btn-add').isVisible());
+    assert.equal((await db(DB => DB.bookmarks.getAll())).length, 3);
+
+    await tab.goto(`${site}/b`); // it follows the page
+    await panel.locator('#this-title', { hasText: 'Second page' }).waitFor();
+    assert.equal(await panel.inputValue('#target'), ids.second); // and remembers the place
+    await tab.goto('about:blank');
+    await panel.locator('#btn-add').waitFor({ state: 'hidden' });
+    assert.deepEqual(errors, []);
+  });
+
+  test('the panel searches, follows changes made elsewhere, and works with no boards', async (t) => {
+    const { panel, page, db, ids } = await openPanel(t);
+    await panel.fill('#panel-search', 'gamma');
+    await panel.locator('.panel-list a', { hasText: 'Gamma' }).waitFor();
+    assert.equal(await panel.locator('.panel-list a').count(), 1);
+    assert.match(await panel.locator('.panel-list a').innerText(), /Work › Second/);
+    await panel.fill('#panel-search', '');
+    await panel.locator('summary', { hasText: 'Work' }).click();
+    await panel.locator('a', { hasText: 'Alpha' }).waitFor();
+    await db(async (DB, id) => { const bk = await DB.bookmarks.get(id); await DB.bookmarks.save({ ...bk, title: '<i>Renamed</i>' }); }, ids.alpha);
+    await panel.locator('a', { hasText: '<i>Renamed</i>' }).waitFor(); // its board stayed open
+    await db((DB, id) => DB.boards.softDelete(id), ids.board);
+    await panel.locator('summary').waitFor({ state: 'detached' });
+    await panel.click('#btn-add');
+    await column(page, 'My Links').getByText('Bread at home').waitFor();
+  });
+
+  test('the real side panel opens from Ctrl+K', async (t) => {
+    const { page, ctx } = await open(t);
+    await command(page, 'side panel');
+    const [sw] = ctx.serviceWorkers();
+    const count = () => sw.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] }).then(r => r.length));
+    for (let i = 0; i < 30 && !await count(); i++) await page.waitForTimeout(100);
+    assert.equal(await count(), 1);
+  });
+
+  test('a board opens as a tab group, and a group is saved as a board', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await reload();
+    await page.click(`.page-tab[data-page-id="${ids.second}"]`);
+    await column(page, 'Work').locator('.board-header').click({ button: 'right' });
+    await page.locator('.context-menu button', { hasText: 'Open as Tab Group' }).click();
+    await page.waitForFunction(() => chrome.tabGroups.query({ title: 'Work › Second' }).then(g => g.length === 1));
+    // Blocked pages have no address for a moment, between failing and showing the error
+    await page.waitForFunction(async () => (await chrome.tabs.query({ groupId: (await chrome.tabGroups.query({}))[0].id })).filter(t => t.url).length === 2);
+
+    await page.bringToFront();
+    await page.click('#btn-stash-tabs');
+    const option = page.locator('#stash-source option', { hasText: 'Work › Second (2)' });
+    await page.selectOption('#stash-source', await option.getAttribute('value'));
+    assert.equal(await page.locator('.stash-tab-row').count(), 2);
+    assert.equal(await page.inputValue('#stash-board-title'), 'Work › Second');
+    await page.fill('#stash-board-title', 'From group');
+    await page.check('#stash-close-tabs-checkbox');
+    await page.click('#btn-confirm-stash');
+    await column(page, 'From group').waitFor();
+    assert.equal(await column(page, 'From group').locator('.bookmark-item').count(), 2);
+    await page.waitForFunction(() => chrome.tabGroups.query({}).then(g => !g.length));
+
+    await page.click('#btn-stash-tabs'); // no groups left: no choice to make
+    assert.ok(await page.locator('#stash-source').isHidden());
   });
 });

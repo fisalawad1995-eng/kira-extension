@@ -22,6 +22,12 @@ chrome.runtime.onInstalled.addListener(() => {
     title: 'Quick Save to Board Tab',
     contexts: ['page', 'frame']
   });
+
+  chrome.contextMenus.create({
+    id: 'bt-side-panel',
+    title: 'Open Board Tab beside this page',
+    contexts: ['page', 'frame']
+  });
 });
 
 // ─────────────────────────────────────────────
@@ -36,6 +42,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'bt-quick-save-page') {
     _dispatchQuickSave(tab);
   }
+
+  if (info.menuItemId === 'bt-side-panel') chrome.sidePanel.open({ windowId: tab.windowId });
 });
 
 // ─────────────────────────────────────────────

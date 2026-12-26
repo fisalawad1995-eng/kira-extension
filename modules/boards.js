@@ -159,6 +159,7 @@ export function buildFolderColumn(title, folderId, items, handlers) {
     onOpenAll: (e) => handlers.onOpenAll(e?.shiftKey),
     onMore: (e, btn) => _showColumnMenu(e, btn, {
       onOpenAll: () => handlers.onOpenAll(false),
+      onOpenGroup: () => _openAsGroup(items.map(i => i.url), title),
       onRename: handlers.onRename,
       onToggleView: handlers.onToggleView,
       asPictures: !!handlers.pictures,
@@ -250,6 +251,10 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
       onOpenAll: () => {
         const activeList = column.querySelector('.bookmark-list.active-page');
         if (activeList) _openAllInList(activeList, false);
+      },
+      onOpenGroup: () => {
+        const page = pages.find(p => p.id === _openPages.get(board.id)) || pages[0];
+        if (page) _openAsGroup(bookmarksByPage[page.id].map(b => b.url), pages.length > 1 ? `${board.title} › ${page.title}` : board.title);
       },
       onRename: () => handlers.onRenameBoard(board.id, board.title),
       onToggleView: () => handlers.onToggleView(board),
@@ -927,6 +932,7 @@ function _showColumnMenu(e, anchorBtn, handlers) {
 
   const items = [
     { icon: _iconOpenAll, label: 'Open All Links', fn: handlers.onOpenAll },
+    { icon: _iconOpenAll, label: 'Open as Tab Group', fn: handlers.onOpenGroup },
     { icon: _iconEdit, label: 'Rename', fn: handlers.onRename },
     { icon: _iconWallpaper, label: handlers.asPictures ? 'Show as List' : 'Show as Pictures', fn: handlers.onToggleView },
     { icon: _iconPage, label: 'Add Page', fn: handlers.onAddPage },
@@ -1100,16 +1106,39 @@ function _showBookmarkRowMenu(e, { url, opts, deleteLabel, picture, onRename }) 
 export function closeAnyOpenMenu() { _closeAnyOpenMenu(); }
 function _closeAnyOpenMenu() { document.querySelectorAll('.context-menu').forEach(m => m.remove()); }
 
+/** Every page, grouped by board, for a select that asks where to put something. */
+export async function pageOptions() {
+  return Promise.all((await DB.boards.getAll()).map(async board => {
+    const group = document.createElement('optgroup');
+    group.label = board.title;
+    group.append(...(await DB.pages.getForBoard(board.id)).map(page => new Option(page.title, page.id)));
+    return group;
+  }));
+}
+
 function _openAllInList(listEl, inNewWindow = false) {
   openLinks([...listEl.querySelectorAll('.bookmark-link-content')].map(a => a.href), inNewWindow);
 }
 
 export function openLinks(urls, inNewWindow = false) {
-  urls = urls.filter(Boolean);
-  const open = () => {
+  _askWhenMany(urls, (urls) => {
     if (inNewWindow) chrome.windows.create({ url: urls });
     else urls.forEach(url => chrome.tabs.create({ url, active: false }));
-  };
+  });
+}
+
+/** Open links as one named Chrome tab group. */
+function _openAsGroup(urls, title) {
+  _askWhenMany(urls, async (urls) => {
+    const opened = await Promise.allSettled(urls.map(url => chrome.tabs.create({ url, active: false })));
+    const tabIds = opened.filter(o => o.value).map(o => o.value.id); // Chrome refuses some addresses
+    if (tabIds.length) await chrome.tabGroups.update(await chrome.tabs.group({ tabIds }), { title });
+  });
+}
+
+function _askWhenMany(all, openAll) {
+  const urls = all.filter(Boolean);
+  const open = () => openAll(urls);
   if (urls.length > 8) openReview({ title: `Open ${urls.length} tabs?`, hint: 'Many tabs at once can slow the computer down.', applyLabel: 'Open Them', onApply: open });
   else if (urls.length) open();
 }
