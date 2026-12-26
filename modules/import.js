@@ -12,16 +12,18 @@ const CHUNK_SIZE = 100;
 
 /**
  * Import from Chrome's native bookmark tree.
- * Maps: Bookmark Bar top-level folders → Boards; subfolders → Pages; leaves → Bookmarks.
+ * Maps: top-level folders → Boards; subfolders → Pages; leaves → Bookmarks.
  */
 export async function importFromChromeBookmarks(onProgress) {
-  const tree = await new Promise(r => chrome.bookmarks.getTree(r));
-  const topFolders = _getTopFolders(tree);
+  const [root] = await new Promise(r => chrome.bookmarks.getTree(r));
 
   const queue = []; // flat list of {boardTitle, pageTitle, url, title}
 
-  for (const folder of topFolders) {
-    _walkFolder(folder, folder.title, null, queue);
+  for (const top of (root.children || [])) {
+    for (const child of (top.children || [])) {
+      // Links outside any folder go to a board named after their root ("Bookmarks bar")
+      _walkFolder(child, child.children ? child.title : top.title, null, queue);
+    }
   }
 
   return _processQueue(queue, onProgress);
@@ -44,23 +46,6 @@ export async function importFromHtmlFile(file, onProgress) {
 // ─────────────────────────────────────────────
 // Walk helpers
 // ─────────────────────────────────────────────
-function _getTopFolders(tree) {
-  const root = tree[0];
-  const allTop = [];
-  for (const child of (root.children || [])) {
-    for (const sub of (child.children || [])) {
-      if (sub.children) allTop.push(sub); // these are the real named folders
-    }
-  }
-  // Fallback: if no nested structure, use root children directly
-  if (!allTop.length) {
-    for (const child of (root.children || [])) {
-      if (child.children) allTop.push(child);
-    }
-  }
-  return allTop;
-}
-
 function _walkFolder(node, boardTitle, pageTitle, queue) {
   if (!node.children) {
     // It's a bookmark leaf
@@ -118,6 +103,7 @@ async function _processQueue(queue, onProgress) {
 
   for (let i = 0; i < queue.length; i += CHUNK_SIZE) {
     const chunk = queue.slice(i, i + CHUNK_SIZE);
+    const newByPage = {}; // page id → bookmarks to add
 
     for (const item of chunk) {
       // Resolve board
@@ -146,16 +132,12 @@ async function _processQueue(queue, onProgress) {
         continue;
       }
 
-      await DB.bookmarks.create(page.id, {
-        url: item.url,
-        title: item.title,
-        favicon: '',
-        description: '',
-        tags: []
-      });
+      (newByPage[page.id] ||= []).push({ url: item.url, title: item.title });
       urlSet.add(item.url);
       bookmarksImported++;
     }
+
+    for (const [pageId, items] of Object.entries(newByPage)) await DB.bookmarks.createMany(pageId, items);
 
     // Yield to browser between chunks
     await new Promise(r => setTimeout(r, 0));

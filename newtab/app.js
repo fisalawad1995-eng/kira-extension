@@ -1,12 +1,12 @@
 // Board Tab — app.js
 // Central orchestrator: wires all modules, handles UI events, renders workspace.
 
-import { init as initDB, DB } from '../db/indexeddb.js';
+import { init as initDB, DB, onExternalChange } from '../db/indexeddb.js';
 import { buildSearchIndex, search } from '../modules/search.js';
 import {
   buildBoardColumn, buildFolderColumn,
   loadBoardPositions, setMaxZIndex, layoutMode, setLayoutMode, loadColumnOrder, getFaviconUrl, createFaviconImg,
-  tidyUpCanvas, closeAnyOpenMenu
+  tidyUpCanvas, placeNewBoards, closeAnyOpenMenu
 }
   from '../modules/boards.js';
 import {
@@ -211,8 +211,13 @@ let activeBoardId = null;   // tracks the board column last interacted with
     }
   });
 
-  // Listen for quick-save refresh
+  // Listen for quick-save refresh, and for changes made in the popup or another Board Tab page
   window.addEventListener('boardtab:refresh', renderAll);
+  let refreshTimer = null;
+  onExternalChange(() => {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(renderAll, 150);
+  });
 
   // Onboarding
   if (btnCloseOnboarding) {
@@ -230,9 +235,11 @@ let activeBoardId = null;   // tracks the board column last interacted with
 // ─────────────────────────────────────────────
 // RENDER
 // ─────────────────────────────────────────────
+let _renderCount = 0;
+let _lastRendered = 0;
+
 async function renderAll() {
-  const scrollLeft = workspace.scrollLeft;
-  workspace.innerHTML = '';
+  const thisRender = ++_renderCount;
 
   const [boards, boardPositions, columnOrder, folderAccents] = await Promise.all([
     DB.boards.getAll(),
@@ -245,6 +252,7 @@ async function renderAll() {
   const nativeFolders = await _getNativeFolders();
 
   if (!boards.length && !nativeFolders.length) {
+    _lastRendered = thisRender;
     workspace.innerHTML = `
       <div class="empty-hint">
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.4">
@@ -286,7 +294,7 @@ async function renderAll() {
       bookmarksByPage[page.id] = await DB.bookmarks.getForPage(page.id);
     }
     const el = buildBoardColumn(board, pages, bookmarksByPage, {
-      onAddBookmark: (bId) => openAddLinkModal({ type: 'custom', boardId: bId }),
+      onAddBookmark: (bId, pageId) => openAddLinkModal({ type: 'custom', boardId: bId, pageId }),
       onRenameBoard: _renameBoard,
       onDeleteBoard: _deleteBoard,
       onAddPage: _addPage,
@@ -297,6 +305,13 @@ async function renderAll() {
     });
     allColumns.push({ id: board.id, el });
   }
+
+  // Renders can overlap: a newer one that already finished wins, and each swaps the boards in one go
+  if (thisRender < _lastRendered) return;
+  _lastRendered = thisRender;
+  const scrollLeft = workspace.scrollLeft;
+  workspace.innerHTML = '';
+
   if (layoutMode === 'grid') {
     allColumns.sort((a, b) => {
       let ia = columnOrder.indexOf(a.id);
@@ -310,7 +325,6 @@ async function renderAll() {
   // Apply positions or clear them based on mode
   if (layoutMode === 'canvas') {
     let maxZ = 100;
-    let unpositionedCount = 0;
     allColumns.forEach(col => {
       const pos = boardPositions[col.id];
       if (pos) {
@@ -320,15 +334,10 @@ async function renderAll() {
         if (pos.width) col.el.style.width = `${pos.width}px`;
         if (pos.height) col.el.style.height = `${pos.height}px`;
         if (pos.zIndex > maxZ) maxZ = pos.zIndex;
-      } else {
-        col.el.style.left = `${40 + unpositionedCount * 40}px`;
-        col.el.style.top = `${40 + unpositionedCount * 40}px`;
-        col.el.style.zIndex = 100 + unpositionedCount;
-        if (col.el.style.zIndex > maxZ) maxZ = parseInt(col.el.style.zIndex, 10);
-        unpositionedCount++;
       }
       workspace.appendChild(col.el);
     });
+    await placeNewBoards(workspace, boardPositions);
     setMaxZIndex(maxZ);
   } else {
     allColumns.forEach(col => {

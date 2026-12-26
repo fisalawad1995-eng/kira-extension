@@ -273,7 +273,7 @@ async function findDupes() {
   const out = [];
   for (const bk of bks) {
     const page = await DB.pages.get(bk.page_id);
-    if (!page) continue;
+    if (!page || page.trashed_at) continue;
     const board = state.boards.find(b => b.id === page.board_id);
     if (!board) continue;
     out.push({ bk, board, page });

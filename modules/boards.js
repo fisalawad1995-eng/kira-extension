@@ -10,6 +10,7 @@ import { applyBoardWallpaper } from './theme.js';
 // ─────────────────────────────────────────────
 // State
 // ─────────────────────────────────────────────
+const _openPages = new Map(); // board id → page shown, so a re-render keeps it
 export let bookmarkDragState = null;
 export let columnDragState = null;
 
@@ -207,8 +208,11 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
     applyColumnAccent(column, board.accent_color);
   }
 
+  const remembered = _openPages.get(board.id);
+  const openPageId = pages.some(p => p.id === remembered) ? remembered : pages[0]?.id;
+
   const header = _buildHeader(board.title, {
-    onAdd: () => handlers.onAddBookmark(board.id),
+    onAdd: () => handlers.onAddBookmark(board.id, column.querySelector('.bookmark-list.active-page')?.dataset.pageId),
     onOpenAll: (e) => {
       const activeList = column.querySelector('.bookmark-list.active-page');
       if (activeList) _openAllInList(activeList, e?.shiftKey);
@@ -237,9 +241,9 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
   const tabBar = document.createElement('div');
   tabBar.className = 'page-tab-bar';
 
-  pages.forEach((page, idx) => {
+  pages.forEach((page) => {
     const tab = document.createElement('button');
-    tab.className = 'page-tab' + (idx === 0 ? ' active' : '');
+    tab.className = 'page-tab' + (page.id === openPageId ? ' active' : '');
     tab.dataset.pageId = page.id;
     tab.innerHTML = `<span class="page-tab-label">${_esc(page.title)}</span>`;
     tab.addEventListener('click', () => _activateTab(column, page.id));
@@ -262,10 +266,10 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
   tabBar.appendChild(addPageBtn);
   column.appendChild(tabBar);
 
-  // Page content (one bookmark-list per page, only first is visible)
-  pages.forEach((page, idx) => {
+  // Page content (one bookmark-list per page, only the open one is visible)
+  pages.forEach((page) => {
     const list = document.createElement('div');
-    list.className = 'bookmark-list' + (idx === 0 ? ' active-page' : ' hidden-page');
+    list.className = 'bookmark-list' + (page.id === openPageId ? ' active-page' : ' hidden-page');
     list.dataset.pageId = page.id;
     _attachListDropZone(list, column, { type: 'custom', boardId: board.id, pageId: page.id }, handlers.onReorder);
 
@@ -306,6 +310,7 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
 }
 
 function _activateTab(columnEl, pageId) {
+  _openPages.set(columnEl.dataset.boardId, pageId);
   columnEl.querySelectorAll('.page-tab').forEach(t => {
     t.classList.toggle('active', t.dataset.pageId === pageId);
   });
@@ -1096,6 +1101,39 @@ function _attachResize(column, identifier) {
   createResizer('board-resize-right', 'width');
   createResizer('board-resize-bottom', 'height');
   createResizer('board-resize-corner', 'both');
+}
+
+// ─────────────────────────────────────────────
+// First free spot on the canvas for boards that have no saved place yet
+// ─────────────────────────────────────────────
+export async function placeNewBoards(workspace, positions) {
+  const GAP = 20;
+  const START = 40;
+  const snap = (n) => Math.ceil(n / GAP) * GAP;
+  const cols = [...workspace.querySelectorAll('.board-column')];
+  const idOf = (col) => col.dataset.boardId || col.dataset.folderId;
+  const rectOf = (col) => ({ x: col.offsetLeft, y: col.offsetTop, w: col.offsetWidth, h: col.offsetHeight });
+  const isPlaced = (col) => typeof positions[idOf(col)]?.x === 'number';
+
+  const taken = cols.filter(isPlaced).map(rectOf);
+  const fresh = cols.filter(col => !isPlaced(col));
+  if (!fresh.length) return;
+
+  for (const col of fresh) {
+    const { w, h } = rectOf(col);
+    const isFree = (x, y) => !taken.some(r => x < r.x + r.w + GAP && x + w + GAP > r.x && y < r.y + r.h + GAP && y + h + GAP > r.y);
+    const ascending = (list) => [...new Set(list)].sort((a, b) => a - b);
+    const xs = ascending([START, ...taken.map(r => snap(r.x + r.w + GAP))]).filter(x => x === START || x + w <= workspace.clientWidth);
+    const ys = ascending([START, ...taken.map(r => snap(r.y + r.h + GAP))]);
+    const y = ys.find(y => xs.some(x => isFree(x, y))); // below every board is always free
+    const x = xs.find(x => isFree(x, y));
+
+    col.style.left = `${x}px`;
+    col.style.top = `${y}px`;
+    taken.push({ x, y, w, h });
+    positions[idOf(col)] = { ...positions[idOf(col)], x, y, zIndex: 100 };
+  }
+  await DB.settings.set('board_positions', positions);
 }
 
 // ─────────────────────────────────────────────

@@ -170,3 +170,102 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
     assert.deepEqual(await db(DB => DB.dump()), before);
   });
 });
+
+describe('2. daily fixes', { concurrency: 4 }, () => {
+  test('a board stays on its open page, and + adds there', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await reload();
+    await page.click(`.page-tab[data-page-id="${ids.second}"]`);
+    const row = page.locator('.bookmark-item', { hasText: 'Gamma' });
+    await row.hover();
+    await row.locator('.delete').click();
+    await row.waitFor({ state: 'detached' });
+    assert.equal(await page.textContent('.page-tab.active'), 'Second');
+
+    await column(page, 'Work').locator('[title="Add bookmark"]').click();
+    await page.fill('#new-link-url', 'https://delta.example/');
+    await page.click('#btn-confirm-add');
+    await page.locator('.bookmark-list.active-page', { hasText: 'delta.example' }).waitFor();
+  });
+
+  test('a link saved from the popup appears without a reload', async (t) => {
+    const { ctx, base, page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    const popup = await ctx.newPage();
+    await popup.goto(`${base}/popup/quick-save-picker.html?title=FromPopup&url=${encodeURIComponent('https://popup.example/')}`);
+    await popup.locator('#board-select option', { hasText: 'Work' }).waitFor({ state: 'attached' });
+    await popup.waitForTimeout(200);
+    await popup.click('#btn-save');
+    await column(page, 'Work').getByText('FromPopup').waitFor();
+  });
+
+  test('overlapping renders do not show a board twice', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await reload();
+    await page.evaluate(() => { for (let i = 0; i < 3; i++) window.dispatchEvent(new CustomEvent('boardtab:refresh')); });
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.board-column').count(), 1);
+  });
+
+  test('new boards open in free space and keep their place', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(async (DB) => {
+      for (let i = 0; i < 6; i++) {
+        const b = await DB.boards.create('B' + i);
+        const p = await DB.pages.create(b.id, 'General');
+        await DB.bookmarks.createMany(p.id, Array.from({ length: i * 3 }, (_, n) => ({ url: `https://x.example/${i}/${n}`, title: 'L' + n })));
+      }
+    });
+    await reload();
+    const boxes = () => page.evaluate(() => [...document.querySelectorAll('.board-column')].map(c =>
+      ({ x: c.offsetLeft, y: c.offsetTop, r: c.offsetLeft + c.offsetWidth, b: c.offsetTop + c.offsetHeight })));
+    const first = await boxes();
+    assert.equal(first.length, 6);
+    for (const a of first) for (const b of first) {
+      if (a !== b) assert.ok(a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y, 'boards overlap');
+    }
+    await reload();
+    assert.deepEqual(await boxes(), first);
+  });
+
+  test('links of a deleted board leave search and can be imported again', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await db((DB, ids) => DB.boards.softDelete(ids.board), ids);
+    await page.reload();
+    await page.waitForSelector('.empty-hint');
+    await page.fill('#search-input', 'alpha');
+    await page.locator('.search-no-results').waitFor();
+    const result = await page.evaluate(() => import('/modules/import.js').then(m => m.importFromHtmlFile(
+      new File(['<dl><dt><a href="https://alpha.example/">Alpha</a></dl>'], 'b.html'))));
+    assert.equal(result.bookmarksImported, 1);
+  });
+
+  test('Chrome import includes links that are not in a folder', async (t) => {
+    const { page, db } = await open(t);
+    const result = await page.evaluate(async () => {
+      const f = await chrome.bookmarks.create({ parentId: '1', title: 'Recipes' });
+      await chrome.bookmarks.create({ parentId: f.id, title: 'Soup', url: 'https://soup.example/' });
+      await chrome.bookmarks.create({ parentId: '1', title: 'Loose', url: 'https://loose.example/' });
+      return (await import('/modules/import.js')).importFromChromeBookmarks();
+    });
+    assert.equal(result.bookmarksImported, 2);
+    assert.deepEqual((await db(DB => DB.boards.getAll())).map(b => b.title).sort(), ['Bookmarks bar', 'Recipes']);
+  });
+
+  test('a big JSON import keeps order and skips repeats', async (t) => {
+    const { page, db } = await open(t);
+    const result = await page.evaluate(async () => {
+      const items = Array.from({ length: 1000 }, (_, i) => ({ url: `https://s.example/${i % 990}`, title: 't' + i }));
+      return (await import('/modules/export.js')).importFromJson({ items });
+    });
+    assert.equal(result.bookmarksImported, 990);
+    assert.equal(result.duplicatesSkipped, 10);
+    const titles = await db(async (DB) => (await DB.bookmarks.getForPage((await DB.pages.getAll())[0].id)).map(b => b.title));
+    assert.deepEqual(titles.slice(0, 3), ['t0', 't1', 't2']);
+    assert.equal(titles.length, 990);
+  });
+});

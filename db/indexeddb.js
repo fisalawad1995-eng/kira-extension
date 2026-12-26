@@ -7,6 +7,15 @@ const DB_VERSION = 1;
 
 let _db = null;
 
+// Tells other open Board Tab pages (and hears from the popup) that boards, pages or bookmarks changed
+const _channel = new BroadcastChannel('boardtab');
+function _announce(store) {
+  if (store !== 'settings') _channel.postMessage(store);
+}
+export function onExternalChange(fn) {
+  _channel.onmessage = fn;
+}
+
 // ─────────────────────────────────────────────
 // Init & Migration
 // ─────────────────────────────────────────────
@@ -153,8 +162,20 @@ async function _idbWrite(db, store, data) {
   return new Promise((resolve, reject) => {
     const tx = activeDb.transaction(store, 'readwrite');
     const req = tx.objectStore(store).put(data);
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => { _announce(store); resolve(req.result); };
     req.onerror = () => reject(req.error);
+  });
+}
+
+// Write rows of one or more stores in one transaction: all of them or none
+async function _idbWriteAll(rowsByStore) {
+  const db = await _ensureDb();
+  const stores = Object.keys(rowsByStore);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, 'readwrite');
+    tx.oncomplete = () => { stores.forEach(_announce); resolve(); };
+    tx.onabort = () => reject(tx.error);
+    for (const store of stores) rowsByStore[store].forEach(row => tx.objectStore(store).put(row));
   });
 }
 
@@ -173,7 +194,7 @@ async function _idbDelete(db, store, key) {
   return new Promise((resolve, reject) => {
     const tx = activeDb.transaction(store, 'readwrite');
     const req = tx.objectStore(store).delete(key);
-    req.onsuccess = () => resolve();
+    req.onsuccess = () => { _announce(store); resolve(); };
     req.onerror = () => reject(req.error);
   });
 }
@@ -253,13 +274,7 @@ export const DB = {
     if (!stores.every(([store, fields]) => Array.isArray(data[store]) && data[store].every(row => _isValidRow(row, fields)))) {
       throw new Error('This is not a complete Board Tab backup.');
     }
-    const db = await _ensureDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(Object.keys(BACKUP_FIELDS), 'readwrite');
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-      for (const [store] of stores) data[store].forEach(row => tx.objectStore(store).put(row));
-    });
+    return _idbWriteAll(Object.fromEntries(stores.map(([store]) => [store, data[store]])));
   },
 
   // ── Boards ──────────────────────────────────
@@ -358,13 +373,21 @@ export const DB = {
         r.filter(b => !b.trashed_at).sort((a, b) => a.order - b.order)
       ),
     getAll: () => _idbGetAll(_db, 'bookmarks'),
-    getAllActive: () => _idbGetAll(_db, 'bookmarks').then(r => r.filter(b => !b.trashed_at)),
+    // Bookmarks a person can see: not trashed, on a live page of a live board
+    async getAllActive() {
+      const [bookmarks, pages, boards] = await Promise.all([DB.bookmarks.getAll(), DB.pages.getAll(), DB.boards.getAll()]);
+      const boardIds = new Set(boards.map(b => b.id));
+      const pageIds = new Set(pages.filter(p => !p.trashed_at && boardIds.has(p.board_id)).map(p => p.id));
+      return bookmarks.filter(b => !b.trashed_at && pageIds.has(b.page_id));
+    },
     getTrashed: () => _idbGetAll(_db, 'bookmarks').then(r => r.filter(b => !!b.trashed_at)),
     get: (id) => _idbRead(_db, 'bookmarks', id),
     save: (bk) => _idbWrite(_db, 'bookmarks', bk),
-    async create(pageId, { url, title, favicon = '', description = '', tags = [] }) {
+    create: (pageId, item) => DB.bookmarks.createMany(pageId, [item]).then(([bk]) => bk),
+    async createMany(pageId, items) {
       const existing = await DB.bookmarks.getForPage(pageId);
-      const bk = {
+      const start = existing.length ? Math.max(...existing.map(b => b.order)) + 1 : 0;
+      const rows = items.map(({ url, title, favicon = '', description = '', tags = [] }, i) => ({
         id: _uuid('bk'),
         page_id: pageId,
         url,
@@ -374,11 +397,11 @@ export const DB = {
         tags,
         created_at: Date.now(),
         updated_at: Date.now(),
-        order: existing.length ? Math.max(...existing.map(b => b.order)) + 1 : 0,
+        order: start + i,
         trashed_at: null
-      };
-      await _idbWrite(_db, 'bookmarks', bk);
-      return bk;
+      }));
+      await _idbWriteAll({ bookmarks: rows });
+      return rows;
     },
     async softDelete(id) {
       const bk = await DB.bookmarks.get(id);
