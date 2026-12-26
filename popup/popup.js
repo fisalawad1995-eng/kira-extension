@@ -1,5 +1,6 @@
 import { init as initDB, DB } from '../db/indexeddb.js';
 import { parseTags } from '../modules/search.js';
+import { takePicture, keepPicture } from '../modules/pictures.js';
 import { aiState, summarizePage, AI_LANGUAGES, AI_UNAVAILABLE, AI_DOWNLOAD } from '../modules/ai.js';
 
 // ─────────────────────────────────────────────
@@ -38,6 +39,7 @@ const els = {
   dupeLocations: $('dupe-locations'),
   dupeOpen: $('dupe-open'),
   dupeMove: $('dupe-move'),
+  pictureCheck: $('picture-check'),
   closeTabCheck: $('close-tab-check'),
   btnSave: $('btn-save'),
   btnCancel: $('btn-cancel'),
@@ -60,6 +62,7 @@ const state = {
   lastBoardValue: null,
   lastPageValue: null,
   busy: false,
+  picture: null,        // promise, started before anything can cover the page
   onSummarizeClick: summarize, // the one button turns into "Stop", then "Undo"
   undoFn: null,         // reverts the last action
   afterFn: null,        // runs when the popup finishes (e.g. close tabs)
@@ -343,6 +346,12 @@ async function undo() {
 // ─────────────────────────────────────────────
 // Actions
 // ─────────────────────────────────────────────
+async function savePicture() {
+  await DB.settings.set('qs_keep_picture', els.pictureCheck.checked);
+  const picture = els.pictureCheck.checked && await state.picture;
+  if (picture) await keepPicture(state.tab.url, picture).catch(() => {}); // the link itself is saved, that matters more
+}
+
 async function save() {
   if (state.busy || els.btnSave.disabled) return;
   const boardId = els.boardSelect.value;
@@ -361,6 +370,7 @@ async function save() {
     tags: parseTags(els.tagsInput.value)
   });
   await rememberTarget(boardId, pageId);
+  await savePicture();
   await DB.settings.set('qs_close_after_save', els.closeTabCheck.checked);
 
   const board = state.boards.find(b => b.id === boardId);
@@ -446,6 +456,7 @@ async function moveDupeHere() {
   bk.updated_at = Date.now();
   await DB.bookmarks.save(bk);
   await rememberTarget(boardId, pageId);
+  await savePicture();
 
   const board = state.boards.find(b => b.id === boardId);
   showSuccess('Moved!', `Now in ${board ? board.title : 'board'} › ${els.pageSelect.selectedOptions[0]?.textContent || ''}`, async () => {
@@ -557,6 +568,7 @@ function onKeyDown(e) {
   try {
     await resolveTab();
     renderHeader();
+    if (!els.btnSave.disabled && state.tab.id != null) state.picture = takePicture(state.tab.id);
     await initDB();
     await applyAccent();
 
@@ -576,6 +588,7 @@ function onKeyDown(e) {
 
     els.closeTabCheck.checked = !!(await DB.settings.get('qs_close_after_save'));
     els.closeTabCheck.disabled = state.tab.id == null;
+    els.pictureCheck.checked = await DB.settings.get('qs_keep_picture') ?? true;
     const savedScope = await DB.settings.get('qs_stash_scope');
     if (savedScope) els.stashScope.value = savedScope;
     els.stashCloseCheck.checked = !!(await DB.settings.get('qs_stash_close'));

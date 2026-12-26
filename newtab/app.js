@@ -6,6 +6,7 @@ import { buildSearchIndex, search, parseTags } from '../modules/search.js';
 import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
 import { openReview, closeReview, askText } from '../modules/review.js';
 import { say, offerUndo } from '../modules/undo.js';
+import { getPictures, cleanPictures } from '../modules/pictures.js';
 import { findDuplicates, findDeadLinks, sortBoard, sortWithAi } from '../modules/tools.js';
 import {
   buildBoardColumn, buildFolderColumn,
@@ -159,6 +160,8 @@ let activeBoardId = null;   // tracks the board column last interacted with
   await renderAll();
   await renderWallpaperGallery();
   _refreshSearchIndex();
+  const [own, chromes] = await Promise.all([DB.bookmarks.getAll(), chrome.bookmarks.search({})]);
+  cleanPictures([...own, ...chromes].map(b => b.url));
 
   // Initialize Productivity & Ambient Widgets + Session Stash + Spotlight + Canvas Pan
   initAmbientClock();
@@ -247,11 +250,12 @@ let _lastRendered = 0;
 async function renderAll() {
   const thisRender = ++_renderCount;
 
-  const [boards, boardPositions, columnOrder, folderAccents] = await Promise.all([
+  const [boards, boardPositions, columnOrder, folderAccents, folderViews] = await Promise.all([
     DB.boards.getAll(),
     loadBoardPositions(),
     loadColumnOrder(),
-    DB.settings.get('folder_accents').then(res => res || {})
+    DB.settings.get('folder_accents').then(res => res || {}),
+    DB.settings.get('folder_views').then(res => res || {})
   ]);
 
   // Native bookmark folders
@@ -280,6 +284,11 @@ async function renderAll() {
       onOpenAll: (inNewWindow) => openLinks(items.map(i => i.url), inNewWindow),
       onRename: () => _renameFolder(folder.id, folder.title),
       onDelete: () => _hideFolder(folder.id, folder.title),
+      pictures: folderViews[folder.id] === 'pictures' ? await getPictures(items.map(i => i.url)) : null,
+      onToggleView: async () => {
+        await DB.settings.update('folder_views', views => ({ ...views, [folder.id]: views?.[folder.id] === 'pictures' ? 'list' : 'pictures' }));
+        renderAll();
+      },
       onRefresh: renderAll,
       onReorder: renderAll,
       onRenamed: _refreshSearchIndex,
@@ -307,6 +316,12 @@ async function renderAll() {
       onAddPage: _addPage,
       onRenamePage: _renamePage,
       onEditDetails: openDetailsModal,
+      pictures: board.view === 'pictures' ? await getPictures(Object.values(bookmarksByPage).flat().map(b => b.url)) : null,
+      onToggleView: async (board) => {
+        board.view = board.view === 'pictures' ? 'list' : 'pictures';
+        await DB.boards.save(board);
+        renderAll();
+      },
       onImportJson: () => importJsonInput.click(),
       onRefresh: renderAll,
       onReorder: renderAll,

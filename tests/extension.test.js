@@ -1034,3 +1034,105 @@ describe('7. live cards', { concurrency: 4 }, () => {
     assert.deepEqual(errors, []);
   });
 });
+
+describe('8. picture boards', { concurrency: 4 }, () => {
+  const RED = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="red"/></svg>');
+  const pictures = (page) => page.evaluate(() => chrome.storage.local.get(null).then(all => Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith('pic:')))));
+
+  test('a board switches to pictures and back; links without one show a large icon', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await db((DB, ids) => DB.bookmarks.moveMany([ids.beta], ids.first), ids);
+    await page.evaluate(RED => chrome.storage.local.set({ 'pic:https://alpha.example/': RED }), RED);
+    await page.evaluate(() => chrome.bookmarks.create({ parentId: '1', title: 'Chrome link', url: 'https://c.example/' }));
+    await reload();
+    for (const name of ['Work', 'Bookmarks bar']) {
+      await column(page, name).locator('.board-header').click({ button: 'right' });
+      await page.locator('.context-menu button', { hasText: 'Show as Pictures' }).click();
+      await page.locator('.view-pictures', { hasText: name }).waitFor();
+    }
+    await reload();
+    const work = column(page, 'Work');
+    assert.equal(await work.locator('.bookmark-item', { hasText: 'Alpha' }).locator('.bookmark-picture img').getAttribute('src'), RED);
+    assert.match(await work.locator('.bookmark-item', { hasText: 'Beta' }).locator('.bookmark-picture img').getAttribute('src'), /_favicon.*size=64/);
+    const [a, b] = [await work.locator('.bookmark-item', { hasText: 'Alpha' }).boundingBox(), await work.locator('.bookmark-item', { hasText: 'Beta' }).boundingBox()];
+    assert.ok(b.x > a.x + a.width - 1 && Math.abs(a.y - b.y) < 2, 'side by side');
+    assert.equal(await column(page, 'Bookmarks bar').locator('.bookmark-picture').count(), 1);
+    assert.equal(await work.locator('.bookmark-list.hidden-page').isVisible(), false);
+
+    await work.locator('.bookmark-item', { hasText: 'Alpha' }).click({ button: 'right' });
+    await page.locator('.context-menu button', { hasText: 'Remove Picture' }).click();
+    await work.locator('.bookmark-picture.is-icon').nth(1).waitFor();
+    assert.deepEqual(await pictures(page), {});
+
+    await work.locator('.board-header').click({ button: 'right' });
+    await page.locator('.context-menu button', { hasText: 'Show as List' }).click();
+    await work.locator('.bookmark-picture').first().waitFor({ state: 'detached' });
+  });
+
+  test('a link dropped between pictures lands there', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(many);
+    await db(async (DB) => { for (const b of await DB.boards.getAll()) await DB.boards.save({ ...b, view: 'pictures' }); });
+    await reload();
+    const item = (n) => page.locator('.bookmark-item', { hasText: 'Link ' + n });
+    const target = await item(2).boundingBox(); // right half of the first row
+    await item(5).dragTo(item(2), { targetPosition: { x: 10, y: target.height / 2 } });
+    await page.locator('#toast', { hasText: 'moved' }).waitFor();
+    assert.deepEqual(await db(titles, ids.from), ['Link 1', 'Link 5', 'Link 2', 'Link 3', 'Link 4']);
+    await item(3).dragTo(item(1), { targetPosition: { x: 10, y: 20 } });
+    await page.waitForFunction(() => document.querySelector('.bookmark-title').textContent === 'Link 3');
+  });
+
+  test('saving from the popup keeps a small picture, unless it is switched off', async (t) => {
+    const site = await localSite(t, { '/red': [200, '<body style="background:rgb(200,20,30)">'], '/private': [200, '<body>secret'] });
+    const { ctx, base, page, db } = await open(t, { ext: extensionWith(t, { host_permissions: ['<all_urls>'] }) });
+    await db(seed);
+    const [sw] = ctx.serviceWorkers();
+    const popupFor = async (path) => { // like the shortcut does: a small window next to the page
+      const tab = await ctx.newPage();
+      await tab.goto(site + path);
+      await tab.bringToFront();
+      const [popup] = await Promise.all([ctx.waitForEvent('page'), sw.evaluate(async ([base, url]) => {
+        const [tab] = (await chrome.tabs.query({})).filter(t => t.url === url);
+        chrome.windows.create({ url: `${base}/popup/quick-save-picker.html?title=T&url=${encodeURIComponent(url)}&tabId=${tab.id}`, type: 'popup', width: 400, height: 640 });
+      }, [base, site + path])]);
+      await popup.locator('#board-select option', { hasText: 'Work' }).waitFor({ state: 'attached' });
+      await popup.waitForTimeout(300);
+      return popup;
+    };
+
+    const first = await popupFor('/red');
+    await first.click('#btn-save');
+    await first.locator('#saved-msg').waitFor();
+    const [[key, picture]] = Object.entries(await pictures(page));
+    assert.equal(key, `pic:${site}/red`);
+    assert.ok(picture.length < 40_000);
+    const look = await page.evaluate(async (src) => {
+      const img = new Image(); img.src = src; await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height).getContext('2d'); c.drawImage(img, 0, 0);
+      return [img.width, [...c.getImageData(50, 50, 1, 1).data]];
+    }, picture);
+    assert.equal(look[0], 320);
+    assert.ok(look[1][0] > 180 && look[1][1] < 50, `red, not ${look[1]}`);
+
+    const second = await popupFor('/private');
+    await second.uncheck('#picture-check');
+    await second.click('#btn-save');
+    await second.locator('#saved-msg').waitFor();
+    assert.deepEqual(Object.keys(await pictures(page)), [key]);
+    const third = await popupFor('/red');
+    assert.equal(await third.isChecked('#picture-check'), false); // remembered
+  });
+
+  test('pictures of links that are gone are cleaned up at start-up', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await db((DB, id) => DB.bookmarks.softDelete(id), ids.beta); // in Trash: can still come back
+    await page.evaluate(RED => chrome.storage.local.set({ other: 1, 'pic:https://alpha.example/': RED, 'pic:https://beta.example/': RED, 'pic:https://gone.example/': RED }), RED);
+    await reload();
+    await page.waitForFunction(() => chrome.storage.local.get('pic:https://gone.example/').then(r => !Object.keys(r).length));
+    assert.deepEqual(Object.keys(await pictures(page)).sort(), ['pic:https://alpha.example/', 'pic:https://beta.example/']);
+    assert.equal(await page.evaluate(() => chrome.storage.local.get('other').then(r => r.other)), 1);
+  });
+});

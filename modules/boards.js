@@ -9,6 +9,7 @@ import { applyBoardWallpaper } from './theme.js';
 import { attachSelect } from './selection.js';
 import { openReview } from './review.js';
 import { offerUndo, trackLinks } from './undo.js';
+import { keepPicture, removePicture } from './pictures.js';
 
 // ─────────────────────────────────────────────
 // State
@@ -20,13 +21,13 @@ export let columnDragState = null;
 // ─────────────────────────────────────────────
 // Favicon helper (reused from original)
 // ─────────────────────────────────────────────
-export function getFaviconUrl(url) {
+export function getFaviconUrl(url, size = 32) {
   try {
     const parsed = new URL(url);
     if (chrome?.runtime?.id) {
-      return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`;
+      return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=${size}`;
     }
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=32`;
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=${size}`;
   } catch { return ''; }
 }
 
@@ -71,17 +72,17 @@ function _buildMonogramSvgDataUrl(url) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-export function createFaviconImg(url, className = 'favicon-img') {
+export function createFaviconImg(url, className = 'favicon-img', size = 32) {
   const img = document.createElement('img');
   img.className = className;
   img.alt = '';
 
   let hostname = '';
   try { hostname = new URL(url).hostname; } catch { }
-  const fallbackSrc = hostname ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=32` : '';
+  const fallbackSrc = hostname ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=${size}` : '';
   const monogramSrc = _buildMonogramSvgDataUrl(url);
 
-  const primarySrc = getFaviconUrl(url);
+  const primarySrc = getFaviconUrl(url, size);
   img.src = primarySrc || fallbackSrc || monogramSrc;
 
   img.addEventListener('error', function errorHandler() {
@@ -147,6 +148,7 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   column.dataset.folderId = folderId;
   _attachCanvasDrag(column, folderId);
   attachBlurReveal(column);
+  column.classList.toggle('view-pictures', !!handlers.pictures);
 
   if (handlers.accentColor) {
     applyColumnAccent(column, handlers.accentColor);
@@ -158,6 +160,8 @@ export function buildFolderColumn(title, folderId, items, handlers) {
     onMore: (e, btn) => _showColumnMenu(e, btn, {
       onOpenAll: () => handlers.onOpenAll(false),
       onRename: handlers.onRename,
+      onToggleView: handlers.onToggleView,
+      asPictures: !!handlers.pictures,
       onDelete: handlers.onDelete,
       deleteLabel: 'Hide Folder',
       onExportBoard: null, // folders don't support JSON export
@@ -176,7 +180,7 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   _attachListDropZone(list, column, { type: 'folder', folderId }, handlers.onReorder);
 
   items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
-    itemType: 'folder', itemId: item.id, folderId,
+    itemType: 'folder', itemId: item.id, folderId, pictures: handlers.pictures, onRefresh: handlers.onRefresh,
     onDelete: async () => {
       const [{ parentId, index, url }] = await chrome.bookmarks.get(item.id);
       await chrome.bookmarks.remove(item.id);
@@ -226,6 +230,7 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
   column.dataset.boardId = board.id;
   _attachCanvasDrag(column, board.id);
   attachBlurReveal(column);
+  column.classList.toggle('view-pictures', !!handlers.pictures);
 
   // Apply per-board color accent if set
   if (board.accent_color) {
@@ -247,6 +252,8 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
         if (activeList) _openAllInList(activeList, false);
       },
       onRename: () => handlers.onRenameBoard(board.id, board.title),
+      onToggleView: () => handlers.onToggleView(board),
+      asPictures: !!handlers.pictures,
       onDelete: () => handlers.onDeleteBoard(board.id, board.title),
       onExportBoard: () => exportBoard(board.id),
       onAddPage: () => handlers.onAddPage(board.id),
@@ -300,7 +307,7 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
     const items = bookmarksByPage[page.id] || [];
     items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
       itemType: 'custom', itemId: item.id, boardId: board.id, pageId: page.id,
-      note: item.description, tags: item.tags,
+      note: item.description, tags: item.tags, pictures: handlers.pictures, onRefresh: handlers.onRefresh,
       onEditDetails: () => handlers.onEditDetails(item.id),
       onDelete: async () => {
         await trackLinks(`"${item.title}" moved to Trash`, [item.id], () => DB.bookmarks.softDelete(item.id));
@@ -364,7 +371,7 @@ export function buildBookmarkRow(title, url, opts) {
   link.href = url;
   link.target = '_blank';
 
-  const faviconImg = createFaviconImg(url, 'favicon-img');
+  const picture = opts.pictures?.get(url);
   const titleSpan = document.createElement('span');
   titleSpan.className = 'bookmark-title';
   titleSpan.textContent = title || url;
@@ -387,7 +394,18 @@ export function buildBookmarkRow(title, url, opts) {
     text.appendChild(meta);
   }
 
-  link.appendChild(faviconImg);
+  if (opts.pictures) {
+    const frame = document.createElement('div');
+    frame.className = 'bookmark-picture' + (picture ? '' : ' is-icon');
+    const img = picture ? document.createElement('img') : createFaviconImg(url, '', 64);
+    if (picture) img.src = picture;
+    img.alt = '';
+    img.draggable = false; // or the picture is dragged instead of the link
+    frame.append(img);
+    link.appendChild(frame);
+  } else {
+    link.appendChild(createFaviconImg(url));
+  }
   link.appendChild(text);
 
   const deleteLabel = opts.itemType === 'folder' ? 'Delete from Chrome' : 'Move to Trash';
@@ -466,7 +484,7 @@ export function buildBookmarkRow(title, url, opts) {
 
   wrapper.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    _showBookmarkRowMenu(e, { url, opts, deleteLabel, onRename: opts.onRename ? startRename : null });
+    _showBookmarkRowMenu(e, { url, opts, deleteLabel, picture, onRename: opts.onRename ? startRename : null });
   });
 
   wrapper.addEventListener('dragstart', (e) => {
@@ -725,7 +743,7 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
     columnEl.classList.add('drop-target');
 
     _clearItemDropIndicators();
-    const afterEl = _getDragAfterItem(listEl, e.clientY);
+    const afterEl = _getDragAfterItem(listEl, e.clientX, e.clientY);
     if (afterEl) {
       afterEl.classList.add('drag-over-top');
     } else {
@@ -746,7 +764,7 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
     columnEl.classList.remove('drop-target');
     _clearItemDropIndicators();
 
-    const afterEl = _getDragAfterItem(listEl, e.clientY);
+    const afterEl = _getDragAfterItem(listEl, e.clientX, e.clientY);
     const siblings = [...listEl.querySelectorAll('.bookmark-item:not(.dragging)')];
     const dropIndex = afterEl ? siblings.indexOf(afterEl) : siblings.length;
 
@@ -816,14 +834,14 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
   });
 }
 
-function _getDragAfterItem(container, y) {
-  const items = [...container.querySelectorAll('.bookmark-item:not(.dragging)')];
-  return items.reduce((closest, child) => {
+function _getDragAfterItem(container, x, y) {
+  const sideBySide = !!container.closest('.view-pictures');
+  return [...container.querySelectorAll('.bookmark-item:not(.dragging)')].find(child => {
     const box = child.getBoundingClientRect();
-    const offset = y - box.top - box.height / 2;
-    if (offset < 0 && offset > closest.offset) return { offset, element: child };
-    return closest;
-  }, { offset: Number.NEGATIVE_INFINITY }).element;
+    return sideBySide
+      ? y < box.top || (y < box.bottom && x < box.left + box.width / 2)
+      : y < box.top + box.height / 2;
+  });
 }
 
 // ─────────────────────────────────────────────
@@ -910,6 +928,7 @@ function _showColumnMenu(e, anchorBtn, handlers) {
   const items = [
     { icon: _iconOpenAll, label: 'Open All Links', fn: handlers.onOpenAll },
     { icon: _iconEdit, label: 'Rename', fn: handlers.onRename },
+    { icon: _iconWallpaper, label: handlers.asPictures ? 'Show as List' : 'Show as Pictures', fn: handlers.onToggleView },
     { icon: _iconPage, label: 'Add Page', fn: handlers.onAddPage },
     { icon: _iconExport, label: 'Export as JSON', fn: handlers.onExportBoard },
     { icon: _iconImport, label: 'Import JSON', fn: handlers.onImportJson },
@@ -1011,7 +1030,7 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   setTimeout(() => document.addEventListener('click', _closeAnyOpenMenu, { once: true }), 0);
 }
 
-function _showBookmarkRowMenu(e, { url, opts, deleteLabel, onRename }) {
+function _showBookmarkRowMenu(e, { url, opts, deleteLabel, picture, onRename }) {
   _closeAnyOpenMenu();
   const menu = document.createElement('div');
   menu.className = 'context-menu';
@@ -1050,6 +1069,18 @@ function _showBookmarkRowMenu(e, { url, opts, deleteLabel, onRename }) {
     chrome.windows.create({ url, incognito: true });
   });
   menu.appendChild(incogBtn);
+
+  if (picture) {
+    const picBtn = document.createElement('button');
+    picBtn.innerHTML = _iconWallpaper + ' Remove Picture';
+    picBtn.addEventListener('click', async () => {
+      _closeAnyOpenMenu();
+      await removePicture(url);
+      offerUndo('Picture removed', () => keepPicture(url, picture));
+      opts.onRefresh();
+    });
+    menu.appendChild(picBtn);
+  }
 
   menu.appendChild(document.createElement('hr'));
 
