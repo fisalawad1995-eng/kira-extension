@@ -209,14 +209,13 @@
   ══════════════════════════════ -->
   <div id="rename-modal" class="modal hidden">
     <div class="custom-link-content">
-      <h3 id="rename-modal-heading">Rename Item</h3>
+      <h3 id="rename-modal-heading"></h3>
       <div>
-        <div class="modal-label">New Title</div>
-        <input type="text" id="rename-title-input" placeholder="Enter new title..." autocomplete="off">
+        <label class="modal-label" for="rename-title-input" id="rename-label"></label>
+        <input type="text" id="rename-title-input" autocomplete="off">
       </div>
       <div class="modal-buttons" style="display:grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%;">
-        <button id="btn-confirm-rename" class="btn-purple" style="width:100%; justify-content:center;">Save
-          Title</button>
+        <button id="btn-confirm-rename" class="btn-purple" style="width:100%; justify-content:center;">Save</button>
         <button id="btn-cancel-rename" class="btn-cancel-red"
           style="width:100%; justify-content:center;">Cancel</button>
       </div>

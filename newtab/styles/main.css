@@ -933,6 +933,54 @@ body:not([data-theme="light"]) .bookmark-select {
   }
 }
 
+/* Questions can come from the Trash or Settings panel, so they open above them */
+#review-modal,
+#rename-modal {
+  z-index: calc(var(--z-settings) + 1);
+}
+
+/* ── Undo message ── */
+.toast {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--z-settings) + 2);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 11px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--modal-bg);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  box-shadow: var(--column-shadow);
+  animation: fadeIn 0.15s ease;
+}
+
+.toast span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast button {
+  border: none;
+  background: none;
+  color: var(--color-accent);
+  font: 700 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.toast button:hover {
+  text-decoration: underline;
+}
+
+.selecting .toast {
+  bottom: 92px;
+}
+
 /* ── Add Link Modal ── */
 .custom-link-content {
   background: var(--modal-bg);

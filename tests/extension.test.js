@@ -25,7 +25,7 @@ async function open(t, { ext = EXT } = {}) {
   const page = await ctx.newPage();
   const errors = [], dialogs = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('dialog', d => { dialogs.push(d.message()); d.accept(page.answer); });
+  page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
   await page.goto(`${base}/newtab/index.html`);
   await page.click('#btn-close-onboarding');
 
@@ -55,6 +55,21 @@ const placeOf = async (DB, id) => {
   const page = bk && !bk.trashed_at && await DB.pages.get(bk.page_id);
   const board = page && !page.trashed_at && await DB.boards.get(page.board_id);
   return board && !board.trashed_at ? `${board.title} › ${page.title}` : null;
+};
+
+const many = async (DB) => {
+  const a = await DB.boards.create('Inbox');
+  const from = await DB.pages.create(a.id, 'General');
+  const b = await DB.boards.create('Target');
+  const to = await DB.pages.create(b.id, 'Keep');
+  await DB.bookmarks.createMany(from.id, [1, 2, 3, 4, 5].map(n => ({ url: `https://n.example/${n}`, title: 'Link ' + n })));
+  return { from: from.id, to: to.id };
+};
+const titles = (DB, pageId) => DB.bookmarks.getForPage(pageId).then(r => r.map(b => b.title));
+const pick = async (page, title, modifiers) => {
+  const row = page.locator('.bookmark-item', { hasText: title });
+  await row.hover();
+  await row.locator('.bookmark-select').click({ modifiers });
 };
 
 describe('1. bookmarks are safe', { concurrency: 4 }, () => {
@@ -127,7 +142,7 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
   });
 
   test('backup and restore bring everything back and keep newer items', async (t) => {
-    const { page, db, reload, dialogs } = await open(t);
+    const { page, db, reload } = await open(t);
     const ids = await db(seed);
     await db(async (DB, ids) => { await DB.bookmarks.softDelete(ids.gamma); await DB.settings.set('scratchpad_text', 'hello'); }, ids);
     await reload();
@@ -146,9 +161,9 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
     await Promise.all([
       page.waitForEvent('load'),
       page.setInputFiles('#import-json-input', { name: 'b.json', mimeType: 'application/json', buffer: fs.readFileSync(file) })
+        .then(() => page.click('#btn-review-apply'))
     ]);
     await column(page, 'Work').waitFor();
-    assert.ok(dialogs.some(d => /restore/i.test(d)));
     const after = await db(DB => DB.dump());
     for (const store of ['pages', 'bookmarks']) assert.deepEqual(after[store], before[store]);
     assert.deepEqual(after.boards.map(b => b.title).sort(), ['Newer', 'Work']);
@@ -156,7 +171,7 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
   });
 
   test('a broken backup changes nothing', async (t) => {
-    const { page, db, dialogs } = await open(t);
+    const { page, db } = await open(t);
     await db(seed);
     const before = await db(DB => DB.dump());
     const good = { boards: [{ id: 'x', title: 'X', order: 0 }], pages: [], bookmarks: [], settings: [] };
@@ -165,9 +180,11 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
       { ...good, bookmarks: [{ id: 'b', page_id: 'p', title: 'no address' }] },
       { ...good, bookmarks: [{ id: 'b', page_id: 'p', title: 't', url: 'https://t.example/', tags: 'oops' }] }
     ];
-    for (const [i, data] of broken.entries()) {
+    for (const data of broken) {
       await page.setInputFiles('#import-json-input', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ type: 'backup', ...data })) });
-      await assert.doesNotReject(async () => { while (dialogs.filter(d => /failed/i.test(d)).length <= i) await page.waitForTimeout(50); });
+      await page.click('#btn-review-apply');
+      await page.locator('#review-hint', { hasText: 'not a complete' }).waitFor();
+      await page.click('#btn-review-close');
     }
     assert.deepEqual(await db(DB => DB.dump()), before);
   });
@@ -314,21 +331,6 @@ describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
     assert.deepEqual((await db((DB, id) => DB.bookmarks.get(id), ids.alpha)).tags, ['later', 'work']);
   });
 
-  const many = async (DB) => {
-    const a = await DB.boards.create('Inbox');
-    const from = await DB.pages.create(a.id, 'General');
-    const b = await DB.boards.create('Target');
-    const to = await DB.pages.create(b.id, 'Keep');
-    await DB.bookmarks.createMany(from.id, [1, 2, 3, 4, 5].map(n => ({ url: `https://n.example/${n}`, title: 'Link ' + n })));
-    return { from: from.id, to: to.id };
-  };
-  const titles = (DB, pageId) => DB.bookmarks.getForPage(pageId).then(r => r.map(b => b.title));
-  const pick = async (page, title, modifiers) => {
-    const row = page.locator('.bookmark-item', { hasText: title });
-    await row.hover();
-    await row.locator('.bookmark-select').click({ modifiers });
-  };
-
   test('select a range and move it to another board', async (t) => {
     const { ctx, page, db, reload } = await open(t);
     const ids = await db(many);
@@ -353,10 +355,11 @@ describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
     const { ctx, page, db, reload } = await open(t);
     const ids = await db(many);
     await reload();
-    page.answer = '#Read later';
     await pick(page, 'Link 1');
     await pick(page, 'Link 2');
     await page.click('#selection-bar [data-act="tag"]');
+    await page.fill('#rename-title-input', '#Read later');
+    await page.click('#btn-confirm-rename');
     await page.locator('.bookmark-item', { hasText: 'Link 2' }).getByText('#read').waitFor();
 
     await pick(page, 'Link 1');
@@ -595,7 +598,7 @@ describe('5. built-in AI', { concurrency: 4 }, () => {
     assert.deepEqual(await db(inPage, ids.food), ['Recipes', 'Soup']);
     assert.deepEqual(await db(inPage, ids.code), ['GitHub']);
 
-    await page.click('#btn-review-apply'); // Undo
+    await page.click('#toast button'); // Undo
     await column(page, 'Inbox').getByText('Soup').waitFor();
     assert.deepEqual(await db(inPage, ids.inbox), ['Soup', 'Python', 'Strange', 'Mystery', 'Broken']);
   });
@@ -704,5 +707,164 @@ describe('5. built-in AI', { concurrency: 4 }, () => {
     assert.equal(await popup.evaluate(() => window.aiLog.created.length), 0);
     await popup.click('#btn-summarize');
     await popup.waitForFunction(() => document.getElementById('note-input').value === 'How to bake bread at home.');
+  });
+});
+
+describe('6. undo', { concurrency: 4 }, () => {
+  const undo = (page) => page.click('#toast button');
+  const inTrash = (DB) => Promise.all([DB.boards.getTrashed(), DB.pages.getTrashed(), DB.bookmarks.getTrashed()]).then(all => all.flat().map(x => x.title));
+
+  test('a deleted link, page and board come back where they were', async (t) => {
+    const { page, db, reload, dialogs } = await open(t);
+    const ids = await db(seed);
+    await reload();
+    await page.click(`.page-tab[data-page-id="${ids.second}"]`);
+    const rows = page.locator('.bookmark-list.active-page .bookmark-title');
+
+    const beta = page.locator('.bookmark-item', { hasText: 'Beta' });
+    await beta.hover();
+    await beta.locator('.delete').click();
+    await beta.waitFor({ state: 'detached' });
+    await page.locator('#toast', { hasText: 'Beta' }).waitFor();
+    await undo(page);
+    await beta.waitFor();
+    assert.deepEqual(await rows.allTextContents(), ['Beta', 'Gamma']);
+
+    await page.click(`.page-tab[data-page-id="${ids.second}"]`, { button: 'right' });
+    await page.click('.context-menu button.danger');
+    await page.locator(`.page-tab[data-page-id="${ids.second}"]`).waitFor({ state: 'detached' });
+    await column(page, 'Work').locator('.board-header').click({ button: 'right' });
+    await page.click('.context-menu button.danger');
+    await column(page, 'Work').waitFor({ state: 'detached' });
+    assert.deepEqual((await db(inTrash)).sort(), ['Second', 'Work']);
+
+    await page.keyboard.press('Control+z'); // newest first: the board, then its page
+    await column(page, 'Work').waitFor();
+    assert.deepEqual(await db(inTrash), ['Second']);
+    await page.keyboard.press('Control+z');
+    await page.locator(`.page-tab[data-page-id="${ids.second}"]`).waitFor();
+    assert.deepEqual(await db(inTrash), []);
+    assert.deepEqual(dialogs, []);
+  });
+
+  test('undo changes back only what the action changed', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(many);
+    await reload();
+    await pick(page, 'Link 2');
+    await page.selectOption('#selection-move', ids.to);
+    await column(page, 'Target').getByText('Link 2').waitFor();
+    await db(async (DB, to) => { const [bk] = await DB.bookmarks.getForPage(to); await DB.bookmarks.save({ ...bk, title: 'New name', description: 'new note' }); }, ids.to);
+    await undo(page);
+    await column(page, 'Inbox').getByText('New name').waitFor();
+    const back = await db((DB, id) => DB.bookmarks.getForPage(id), ids.from);
+    assert.deepEqual(back.map(b => b.title), ['Link 1', 'New name', 'Link 3', 'Link 4', 'Link 5']);
+    assert.equal(back[1].description, 'new note');
+  });
+
+  test('a drag, a sort and a tidy up can be taken back', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(many);
+    await db(async (DB) => { for (const [i, bk] of (await DB.bookmarks.getAll()).sort((a, b) => a.order - b.order).entries()) await DB.bookmarks.save({ ...bk, created_at: 1000 + i }); });
+    await reload();
+    await page.locator('.bookmark-item', { hasText: 'Link 1' }).dragTo(column(page, 'Target').locator('.bookmark-list'));
+    await column(page, 'Target').getByText('Link 1').waitFor();
+    await undo(page);
+    await column(page, 'Inbox').getByText('Link 1').waitFor();
+    assert.deepEqual(await db(titles, ids.from), ['Link 1', 'Link 2', 'Link 3', 'Link 4', 'Link 5']);
+
+    await command(page, 'sort inbox newest');
+    await page.locator('#toast', { hasText: 'sorted by newest' }).waitFor();
+    assert.deepEqual(await db(titles, ids.from), ['Link 5', 'Link 4', 'Link 3', 'Link 2', 'Link 1']);
+    await undo(page);
+    await page.locator('#toast', { hasText: 'Undone' }).waitFor();
+    assert.deepEqual(await db(titles, ids.from), ['Link 1', 'Link 2', 'Link 3', 'Link 4', 'Link 5']);
+
+    await db(async (DB) => { const all = await DB.settings.get('board_positions'); for (const id in all) all[id].x += 400; await DB.settings.set('board_positions', all); });
+    await reload();
+    const before = await db(DB => DB.settings.get('board_positions'));
+    await page.keyboard.press('t');
+    await page.locator('#toast', { hasText: 'Tidied' }).waitFor();
+    assert.notDeepEqual(await db(DB => DB.settings.get('board_positions')), before);
+    await undo(page);
+    await page.locator('#toast', { hasText: 'Undone' }).waitFor();
+    assert.deepEqual(await db(DB => DB.settings.get('board_positions')), before);
+  });
+
+  test('Chrome bookmarks and hidden folders come back too', async (t) => {
+    const { page, reload } = await open(t);
+    await page.evaluate(async () => {
+      for (const n of ['One', 'Two', 'Three']) await chrome.bookmarks.create({ parentId: '1', title: n, url: `https://${n}.example/` });
+    });
+    await reload();
+    const two = page.locator('.bookmark-item', { hasText: 'Two' });
+    await two.hover();
+    await two.locator('.delete').click();
+    await two.waitFor({ state: 'detached' });
+    await undo(page);
+    await two.waitFor();
+    assert.deepEqual(await page.locator('.bookmark-title').allTextContents(), ['One', 'Two', 'Three']);
+
+    await column(page, 'Bookmarks bar').locator('.board-header').click({ button: 'right' });
+    await page.click('.context-menu button.danger');
+    await column(page, 'Bookmarks bar').waitFor({ state: 'detached' });
+    await undo(page);
+    await column(page, 'Bookmarks bar').waitFor();
+  });
+
+  test('cleared notes come back, and Ctrl+Z in a text box stays with the text', async (t) => {
+    const { page, db, reload } = await open(t);
+    const ids = await db(seed);
+    await db(DB => DB.settings.set('scratchpad_text', 'old notes'));
+    await reload();
+    await page.locator('.bookmark-item', { hasText: 'Alpha' }).hover();
+    await page.locator('.bookmark-item', { hasText: 'Alpha' }).locator('.delete').click();
+    await page.click('#btn-notes-toggle');
+    await page.fill('#scratchpad-textarea', 'old notes');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(200);
+    assert.ok((await db((DB, id) => DB.bookmarks.get(id), ids.alpha)).trashed_at);
+
+    await page.fill('#scratchpad-textarea', 'old notes');
+    await page.click('#btn-scratchpad-clear');
+    assert.equal(await page.inputValue('#scratchpad-textarea'), '');
+    await page.fill('#scratchpad-textarea', 'typed since');
+    await undo(page);
+    await page.waitForFunction(() => document.getElementById('scratchpad-textarea').value === 'old notes\ntyped since');
+    assert.equal(await db(DB => DB.settings.get('scratchpad_text')), 'old notes\ntyped since');
+  });
+
+  test('what cannot be undone still asks, in the app itself', async (t) => {
+    const { ctx, page, db, reload, dialogs } = await open(t);
+    await db(async (DB) => {
+      const b = await DB.boards.create('Many'), p = await DB.pages.create(b.id, 'General');
+      const rows = await DB.bookmarks.createMany(p.id, Array.from({ length: 10 }, (_, i) => ({ url: `https://m.example/${i}`, title: 'M' + i })));
+      await DB.bookmarks.softDelete(rows[9].id);
+    });
+    await reload();
+    const tabs = ctx.pages().length;
+    await column(page, 'Many').locator('.board-header').hover();
+    await column(page, 'Many').locator('.board-open-all-btn').click();
+    await page.locator('#review-title', { hasText: 'Open 9 tabs?' }).waitFor();
+    assert.equal(ctx.pages().length, tabs);
+    await page.click('#btn-review-apply');
+    await page.waitForTimeout(500);
+    assert.equal(ctx.pages().length, tabs + 9);
+    await page.bringToFront();
+
+    await page.click('#btn-trash');
+    await page.click('.btn-trash-delete');
+    await page.click('#btn-review-close');
+    assert.equal((await db(DB => DB.bookmarks.getTrashed())).length, 1);
+    await page.click('.btn-trash-delete'); // the panel stayed open
+    await page.click('#btn-review-apply');
+    await page.locator('.trash-empty').waitFor();
+    assert.deepEqual(dialogs, []);
+  });
+
+  test('no browser box is left in the code', () => {
+    const files = ['modules', 'newtab', 'popup', 'sidepanel'].filter(d => fs.existsSync(path.join(EXT, d)))
+      .flatMap(d => fs.readdirSync(path.join(EXT, d)).filter(f => f.endsWith('.js')).map(f => path.join(EXT, d, f)));
+    for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /(^|[^.\w])(confirm|alert|prompt)\(/m, path.basename(f));
   });
 });

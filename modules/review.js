@@ -56,6 +56,27 @@ export function openReview({ title, hint, items = [], applyLabel, onApply, close
   _el('review-modal').firstElementChild.focus();
 }
 
+/** Ask for one line of text. onSave gets it trimmed, and is not called when it is empty. */
+export function askText({ title, label = 'New Title', value = '', placeholder = 'Enter new title...', onSave }) {
+  const input = _el('rename-title-input');
+  _el('rename-modal-heading').textContent = title;
+  _el('rename-label').textContent = label;
+  input.value = value;
+  input.placeholder = placeholder;
+  const save = () => {
+    const text = input.value.trim();
+    if (!text) return;
+    _el('rename-modal').classList.add('hidden');
+    onSave(text);
+  };
+  _el('btn-confirm-rename').onclick = save;
+  _el('btn-cancel-rename').onclick = () => _el('rename-modal').classList.add('hidden');
+  input.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  _el('rename-modal').classList.remove('hidden');
+  input.focus();
+  input.select();
+}
+
 export function closeReview() {
   _running?.abort();
   _running = null;

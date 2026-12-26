@@ -3,35 +3,40 @@
 
 import { DB } from '../db/indexeddb.js';
 import { parseTags } from './search.js';
+import { openLinks } from './boards.js';
+import { askText } from './review.js';
+import { trackLinks } from './undo.js';
 
 const _selected = new Map(); // bookmark id → url
 let _anchor = null;          // last row toggled, start of a Shift+click range
 
 /**
- * @param {{ onOpen: (items: {url: string}[]) => void, onChanged: () => void }} handlers
+ * @param {{ onChanged: () => void }} handlers
  */
-export function initSelection({ onOpen, onChanged }) {
-  const act = async (fn) => {
-    await fn([..._selected.keys()]);
+export function initSelection({ onChanged }) {
+  const act = async (done, fn) => {
+    const ids = [..._selected.keys()];
+    await trackLinks(`${_countText()} ${done}`, ids, () => fn(ids));
     clearSelection();
     onChanged();
   };
   const on = (name, fn) => document.querySelector(`#selection-bar [data-act="${name}"]`).addEventListener('click', fn);
 
   on('cancel', clearSelection);
-  on('delete', () => act(ids => DB.bookmarks.updateMany(ids, bk => { bk.trashed_at = Date.now(); })));
+  on('delete', () => act('moved to Trash', ids => DB.bookmarks.updateMany(ids, bk => { bk.trashed_at = Date.now(); })));
   on('open', () => {
-    onOpen([..._selected.values()].map(url => ({ url })));
+    openLinks([..._selected.values()]);
     clearSelection();
   });
   on('tag', () => {
-    const tags = parseTags(prompt(`Add tags to ${_countText()} (for example: work, later):`));
-    if (!tags.length) return;
-    act(ids => DB.bookmarks.updateMany(ids, bk => { bk.tags = [...new Set([...(bk.tags || []), ...tags])]; }));
+    askText({ title: `Add tags to ${_countText()}`, label: 'Tags', placeholder: '#work #docs  or  work, docs', onSave: (text) => {
+      const tags = parseTags(text);
+      act('tagged', ids => DB.bookmarks.updateMany(ids, bk => { bk.tags = [...new Set([...(bk.tags || []), ...tags])]; }));
+    } });
   });
   document.getElementById('selection-move').addEventListener('change', (e) => {
     const pageId = e.target.value;
-    if (pageId) act(ids => DB.bookmarks.moveMany(ids, pageId));
+    if (pageId) act('moved', ids => DB.bookmarks.moveMany(ids, pageId));
   });
 }
 

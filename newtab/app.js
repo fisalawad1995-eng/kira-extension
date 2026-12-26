@@ -4,12 +4,13 @@
 import { init as initDB, DB, onExternalChange } from '../db/indexeddb.js';
 import { buildSearchIndex, search, parseTags } from '../modules/search.js';
 import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
-import { closeReview } from '../modules/review.js';
+import { openReview, closeReview, askText } from '../modules/review.js';
+import { say, offerUndo } from '../modules/undo.js';
 import { findDuplicates, findDeadLinks, sortBoard, sortWithAi } from '../modules/tools.js';
 import {
   buildBoardColumn, buildFolderColumn,
   loadBoardPositions, setMaxZIndex, layoutMode, setLayoutMode, loadColumnOrder, getFaviconUrl, createFaviconImg,
-  tidyUpCanvas, placeNewBoards, closeAnyOpenMenu
+  tidyUpCanvas, placeNewBoards, closeAnyOpenMenu, openLinks
 }
   from '../modules/boards.js';
 import {
@@ -94,13 +95,6 @@ const addPageModal = document.getElementById('add-page-modal');
 const newPageTitleInput = document.getElementById('new-page-title');
 const btnConfirmAddPage = document.getElementById('btn-confirm-add-page');
 const btnCancelAddPage = document.getElementById('btn-cancel-add-page');
-
-// Rename Modal
-const renameModal = document.getElementById('rename-modal');
-const renameModalHeading = document.getElementById('rename-modal-heading');
-const renameTitleInput = document.getElementById('rename-title-input');
-const btnConfirmRename = document.getElementById('btn-confirm-rename');
-const btnCancelRename = document.getElementById('btn-cancel-rename');
 
 // Onboarding Modal
 const onboardingModal = document.getElementById('onboarding-modal');
@@ -220,7 +214,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
       clearSelection();
     }
   });
-  initSelection({ onOpen: _openAllInItems, onChanged: renderAll });
+  initSelection({ onChanged: renderAll });
 
   // Listen for quick-save refresh, and for changes made in the popup or another Board Tab page
   window.addEventListener('boardtab:refresh', renderAll);
@@ -281,7 +275,7 @@ async function renderAll() {
     const items = (folder.children || []).filter(c => c.url);
     const el = buildFolderColumn(folder.title, folder.id, items, {
       onAdd: () => openAddLinkModal({ type: 'folder', folderId: folder.id }),
-      onOpenAll: (inNewWindow) => _openAllInItems(items, inNewWindow),
+      onOpenAll: (inNewWindow) => openLinks(items.map(i => i.url), inNewWindow),
       onRename: () => _renameFolder(folder.id, folder.title),
       onDelete: () => _hideFolder(folder.id, folder.title),
       onRefresh: renderAll,
@@ -309,6 +303,7 @@ async function renderAll() {
       onRenameBoard: _renameBoard,
       onDeleteBoard: _deleteBoard,
       onAddPage: _addPage,
+      onRenamePage: _renamePage,
       onEditDetails: openDetailsModal,
       onImportJson: () => importJsonInput.click(),
       onRefresh: renderAll,
@@ -400,7 +395,6 @@ async function _getNativeFolders() {
 // BOARD / PAGE MODAL ACTIONS
 // ─────────────────────────────────────────────
 let pendingAddPageBoardId = null;
-let pendingRenameCallback = null;
 
 btnAddBoard.addEventListener('click', () => {
   newBoardTitleInput.value = '';
@@ -449,69 +443,36 @@ newPageTitleInput.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') addPageModal.classList.add('hidden');
 });
 
-function openRenameModal(headingText, currentTitle, onSave) {
-  renameModalHeading.textContent = headingText;
-  renameTitleInput.value = currentTitle || '';
-  pendingRenameCallback = onSave;
-  renameModal.classList.remove('hidden');
-  setTimeout(() => {
-    renameTitleInput.focus();
-    renameTitleInput.select();
-  }, 50);
-}
-
-btnCancelRename.addEventListener('click', () => renameModal.classList.add('hidden'));
-
-async function handleConfirmRename() {
-  const newTitle = renameTitleInput.value.trim();
-  if (!newTitle || !pendingRenameCallback) return;
-  renameModal.classList.add('hidden');
-  const cb = pendingRenameCallback;
-  pendingRenameCallback = null;
-  await cb(newTitle);
-}
-
-btnConfirmRename.addEventListener('click', handleConfirmRename);
-renameTitleInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') handleConfirmRename();
-  if (e.key === 'Escape') renameModal.classList.add('hidden');
-});
-
 async function _renameBoard(boardId, currentTitle) {
-  openRenameModal('Rename Board', currentTitle, async (newTitle) => {
+  askText({ title: 'Rename Board', value: currentTitle, onSave: async (newTitle) => {
     const board = await DB.boards.get(boardId);
     if (board) { board.title = newTitle; await DB.boards.save(board); renderAll(); }
-  });
+  } });
+}
+
+function _renamePage(pageId, currentTitle) {
+  askText({ title: 'Rename Page', value: currentTitle, onSave: async (newTitle) => {
+    const page = await DB.pages.get(pageId);
+    if (page) { page.title = newTitle; await DB.pages.save(page); renderAll(); }
+  } });
 }
 
 function _renameFolder(folderId, currentTitle) {
-  openRenameModal('Rename Folder', currentTitle, async (newTitle) => {
-    chrome.bookmarks.update(folderId, { title: newTitle }, renderAll);
-  });
+  askText({ title: 'Rename Folder', value: currentTitle, onSave: (newTitle) => chrome.bookmarks.update(folderId, { title: newTitle }, renderAll) });
 }
 
-async function _deleteBoard(boardId) {
-  if (!confirm('Move this board and all its pages to Trash?')) return;
+async function _deleteBoard(boardId, title) {
   await softDeleteBoard(boardId);
+  offerUndo(`"${title}" moved to Trash`, () => DB.boards.restore(boardId));
   renderAll();
 }
 
 async function _hideFolder(folderId, title) {
-  if (!confirm(`Hide "${title}"? Your Chrome bookmarks stay safe. To show it again: Settings › Restore Hidden Folders.`)) return;
-  const hidden = (await DB.settings.get('hidden_folders')) || [];
-  await DB.settings.set('hidden_folders', [...hidden, folderId]);
+  const hidden = async () => (await DB.settings.get('hidden_folders')) || [];
+  await DB.settings.set('hidden_folders', [...await hidden(), folderId]);
+  offerUndo(`"${title}" hidden. Your Chrome bookmarks are safe.`,
+    async () => DB.settings.set('hidden_folders', (await hidden()).filter(id => id !== folderId)));
   renderAll();
-}
-
-function _openAllInItems(items, inNewWindow = false) {
-  if (!items || !items.length) return;
-  if (items.length > 8 && !confirm(`Open ${items.length} tabs?`)) return;
-  const urls = items.map(i => i.url).filter(Boolean);
-  if (inNewWindow) {
-    chrome.windows.create({ url: urls });
-  } else {
-    urls.forEach(url => chrome.tabs.create({ url, active: false }));
-  }
 }
 
 // ─────────────────────────────────────────────
@@ -889,7 +850,7 @@ if (showEmptyFoldersCheckbox) {
 if (btnResetHiddenFolders) {
   btnResetHiddenFolders.addEventListener('click', async () => {
     await DB.settings.set('hidden_folders', []);
-    alert('Restored all hidden Chrome folders!');
+    say('All hidden Chrome folders are back.');
     renderAll();
   });
 }
@@ -954,8 +915,7 @@ async function renderTrashPanel() {
 
   // Wire bookmark trash buttons
   trashItemsList.querySelectorAll('.btn-trash-restore-bk').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
+    btn.addEventListener('click', async () => {
       await restoreFromTrash(btn.dataset.id);
       await renderTrashPanel();
       renderAll();
@@ -963,14 +923,15 @@ async function renderTrashPanel() {
   });
 
   trashItemsList.querySelectorAll('.btn-trash-delete-bk').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (confirm('Permanently delete this bookmark?')) {
-        await permanentlyDelete(btn.dataset.id);
-        await renderTrashPanel();
-      }
-    });
+    btn.addEventListener('click', () => _askDeleteForever('bookmark', async () => {
+      await permanentlyDelete(btn.dataset.id);
+      await renderTrashPanel();
+    }));
   });
+}
+
+function _askDeleteForever(what, onApply) {
+  openReview({ title: `Delete this ${what} forever?`, hint: 'This cannot be undone.', applyLabel: 'Delete Forever', onApply });
 }
 
 function _renderTrashGroup(kind, icon, items, restore, remove) {
@@ -991,17 +952,14 @@ function _renderTrashGroup(kind, icon, items, restore, remove) {
         <button class="btn-trash-delete">Delete</button>
       </div>
     `;
-    const act = async (e, fn) => {
-      e.stopPropagation();
+    const act = async (fn) => {
       await fn(item.id);
       await renderTrashPanel();
       renderAll();
     };
-    el.querySelector('.btn-trash-restore').addEventListener('click', (e) => act(e, restore));
-    el.querySelector('.btn-trash-delete').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (confirm(`Permanently delete this ${kind.toLowerCase()} and all its bookmarks?`)) act(e, remove);
-    });
+    el.querySelector('.btn-trash-restore').addEventListener('click', () => act(restore));
+    el.querySelector('.btn-trash-delete').addEventListener('click', () =>
+      _askDeleteForever(`${kind.toLowerCase()} and all its bookmarks`, () => act(remove)));
     trashItemsList.appendChild(el);
   });
 }
@@ -1077,16 +1035,19 @@ importJsonInput.addEventListener('change', async (e) => {
   try {
     const data = JSON.parse(await file.text());
     if (data?.type === 'backup') {
-      if (!confirm('Restore this backup? Boards, links, scratchpad and settings in the file replace the current versions. Anything you added since stays.')) return;
-      await DB.load(data);
-      location.reload();
+      openReview({
+        title: 'Restore this backup?',
+        hint: 'Boards, links, scratchpad and settings in the file replace the current versions. Anything you added since stays.',
+        applyLabel: 'Restore Backup',
+        onApply: async () => { await DB.load(data); location.reload(); }
+      });
       return;
     }
     const result = await importFromJson(data);
-    alert(`Imported successfully!\nPages: ${result.pagesImported}\nBookmarks: ${result.bookmarksImported}\nSkipped: ${result.duplicatesSkipped}`);
+    say(`Imported ${result.bookmarksImported} links on ${result.pagesImported} pages. ${result.duplicatesSkipped} skipped.`);
     renderAll();
   } catch (err) {
-    alert('Import failed: ' + err.message);
+    openReview({ title: 'Import failed', hint: err.message });
   } finally {
     importJsonInput.value = '';
   }
@@ -1105,6 +1066,8 @@ btnOpenSettings.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  // A question or an Undo that came from a panel, or a button the panel has since redrawn, is not a click outside it
+  if (!e.target.isConnected || e.target.closest('.modal, .toast')) return;
   if (!settingsPanel.contains(e.target) && !btnOpenSettings.contains(e.target)) {
     settingsPanel.classList.add('hidden');
   }
@@ -1185,10 +1148,9 @@ async function renderWallpaperGallery() {
     });
 
     card.querySelector('.btn-del-wp').addEventListener('click', async () => {
-      if (confirm('Delete this wallpaper?')) {
-        await deleteSavedWallpaper(wp.id);
-        await renderWallpaperGallery();
-      }
+      await deleteSavedWallpaper(wp.id);
+      offerUndo('Wallpaper deleted', async () => { await addSavedWallpaper(wp.dataUrl, wp.name); await renderWallpaperGallery(); });
+      await renderWallpaperGallery();
     });
 
     wallpaperListEl.appendChild(card);

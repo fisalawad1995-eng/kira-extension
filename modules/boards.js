@@ -7,6 +7,8 @@ import { attachBlurReveal } from './privacy.js';
 import { exportBoard, exportPage } from './export.js';
 import { applyBoardWallpaper } from './theme.js';
 import { attachSelect } from './selection.js';
+import { openReview } from './review.js';
+import { offerUndo, trackLinks } from './undo.js';
 
 // ─────────────────────────────────────────────
 // State
@@ -175,8 +177,11 @@ export function buildFolderColumn(title, folderId, items, handlers) {
 
   items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
     itemType: 'folder', itemId: item.id, folderId,
-    onDelete: () => {
-      if (confirm('Delete this bookmark from Chrome? It does not go to Trash.')) chrome.bookmarks.remove(item.id, handlers.onRefresh);
+    onDelete: async () => {
+      const [{ parentId, index, url }] = await chrome.bookmarks.get(item.id);
+      await chrome.bookmarks.remove(item.id);
+      offerUndo(`"${item.title}" deleted from Chrome`, () => chrome.bookmarks.create({ parentId, index, title: item.title, url }));
+      handlers.onRefresh();
     },
     onRename: (newTitle) => new Promise(resolve => {
       chrome.bookmarks.update(item.id, { title: newTitle }, () => {
@@ -224,7 +229,7 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
         if (activeList) _openAllInList(activeList, false);
       },
       onRename: () => handlers.onRenameBoard(board.id, board.title),
-      onDelete: () => handlers.onDeleteBoard(board.id),
+      onDelete: () => handlers.onDeleteBoard(board.id, board.title),
       onExportBoard: () => exportBoard(board.id),
       onAddPage: () => handlers.onAddPage(board.id),
       onImportJson: () => handlers.onImportJson(),
@@ -280,7 +285,7 @@ export function buildBoardColumn(board, pages, bookmarksByPage, handlers) {
       note: item.description, tags: item.tags,
       onEditDetails: () => handlers.onEditDetails(item.id),
       onDelete: async () => {
-        await DB.bookmarks.softDelete(item.id);
+        await trackLinks(`"${item.title}" moved to Trash`, [item.id], () => DB.bookmarks.softDelete(item.id));
         handlers.onRefresh();
       },
       onRename: async (newTitle) => {
@@ -762,8 +767,15 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
     const source = { ...bookmarkDragState };
     bookmarkDragState = null;
 
+    const said = `"${source.title || source.url}" moved`;
     if (source.itemType === 'folder' && target.type === 'folder') {
-      await new Promise(r => chrome.bookmarks.move(source.itemId, { parentId: target.folderId, index: dropIndex }, r));
+      const [{ parentId, index }] = await chrome.bookmarks.get(source.itemId);
+      await chrome.bookmarks.move(source.itemId, { parentId: target.folderId, index: dropIndex });
+      offerUndo(said, async () => {
+        const [now] = await chrome.bookmarks.get(source.itemId);
+        // Chrome counts the bookmark itself when it moves down inside its own folder
+        await chrome.bookmarks.move(source.itemId, { parentId, index: now.parentId === parentId && now.index < index ? index + 1 : index });
+      });
     } else if (source.itemType === 'folder' && target.type === 'custom') {
       await DB.bookmarks.create(target.pageId, { url: source.url, title: source.title });
     } else if (source.itemType === 'custom' && target.type === 'custom') {
@@ -771,17 +783,15 @@ function _attachListDropZone(listEl, columnEl, target, onReorder) {
       const filtered = existingInPage.filter(b => b.id !== source.itemId);
       const draggedBk = await DB.bookmarks.get(source.itemId);
       if (draggedBk) {
-        draggedBk.page_id = target.pageId;
         const clampedIndex = Math.max(0, Math.min(dropIndex, filtered.length));
         filtered.splice(clampedIndex, 0, draggedBk);
-        for (let i = 0; i < filtered.length; i++) {
-          filtered[i].order = i;
-          await DB.bookmarks.save(filtered[i]);
-        }
+        const ids = filtered.map(b => b.id);
+        await trackLinks(said, ids, () => DB.bookmarks.updateMany(ids, (bk, i) => { bk.page_id = target.pageId; bk.order = i; }));
       }
     } else if (source.itemType === 'custom' && target.type === 'folder') {
-      await new Promise(r => chrome.bookmarks.create({ parentId: target.folderId, title: source.title, url: source.url }, r));
+      const copy = await chrome.bookmarks.create({ parentId: target.folderId, title: source.title, url: source.url });
       await DB.bookmarks.softDelete(source.itemId);
+      offerUndo(said, async () => { await DB.bookmarks.restore(source.itemId); await chrome.bookmarks.remove(copy.id); });
     }
 
     if (onReorder) onReorder();
@@ -939,14 +949,7 @@ function _showPageTabMenu(e, page, boardId, handlers) {
 
   const rename = document.createElement('button');
   rename.innerHTML = _iconEdit + 'Rename Page';
-  rename.addEventListener('click', async () => {
-    _closeAnyOpenMenu();
-    const newTitle = prompt('Rename page:', page.title);
-    if (newTitle && newTitle.trim()) {
-      const p = await DB.pages.get(page.id);
-      if (p) { p.title = newTitle.trim(); await DB.pages.save(p); handlers.onRefresh(); }
-    }
-  });
+  rename.addEventListener('click', () => { _closeAnyOpenMenu(); handlers.onRenamePage(page.id, page.title); });
   menu.appendChild(rename);
 
   const expBtn = document.createElement('button');
@@ -958,11 +961,11 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   const del = document.createElement('button');
   del.className = 'danger';
   del.innerHTML = _iconDelete + 'Delete Page';
-  del.addEventListener('click', () => {
+  del.addEventListener('click', async () => {
     _closeAnyOpenMenu();
-    if (confirm('Move this page and all its bookmarks to Trash?')) {
-      DB.pages.softDelete(page.id).then(() => handlers.onRefresh());
-    }
+    await DB.pages.softDelete(page.id);
+    offerUndo(`Page "${page.title}" moved to Trash`, () => DB.pages.restore(page.id));
+    handlers.onRefresh();
   });
   menu.appendChild(del);
 
@@ -1029,15 +1032,17 @@ export function closeAnyOpenMenu() { _closeAnyOpenMenu(); }
 function _closeAnyOpenMenu() { document.querySelectorAll('.context-menu').forEach(m => m.remove()); }
 
 function _openAllInList(listEl, inNewWindow = false) {
-  const links = [...listEl.querySelectorAll('.bookmark-link-content')];
-  if (!links.length) return;
-  if (links.length > 8 && !confirm(`Open ${links.length} tabs?`)) return;
-  const urls = links.map(a => a.href).filter(Boolean);
-  if (inNewWindow) {
-    chrome.windows.create({ url: urls });
-  } else {
-    urls.forEach(url => chrome.tabs.create({ url, active: false }));
-  }
+  openLinks([...listEl.querySelectorAll('.bookmark-link-content')].map(a => a.href), inNewWindow);
+}
+
+export function openLinks(urls, inNewWindow = false) {
+  urls = urls.filter(Boolean);
+  const open = () => {
+    if (inNewWindow) chrome.windows.create({ url: urls });
+    else urls.forEach(url => chrome.tabs.create({ url, active: false }));
+  };
+  if (urls.length > 8) openReview({ title: `Open ${urls.length} tabs?`, hint: 'Many tabs at once can slow the computer down.', applyLabel: 'Open Them', onApply: open });
+  else if (urls.length) open();
 }
 
 // ─────────────────────────────────────────────
@@ -1180,7 +1185,8 @@ export async function tidyUpCanvas(workspace) {
     return parseInt(a.style.left || '0', 10) - parseInt(b.style.left || '0', 10);
   });
 
-  const positions = await loadBoardPositions();
+  const before = await loadBoardPositions();
+  const positions = { ...before };
   const PAD_X = 40;
   const PAD_Y = 24;
   const GAP_X = 24;
@@ -1232,5 +1238,6 @@ export async function tidyUpCanvas(workspace) {
 
   setMaxZIndex(zCounter);
   await DB.settings.set('board_positions', positions);
+  offerUndo('Tidied up', () => DB.settings.set('board_positions', before));
   workspace.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
 }

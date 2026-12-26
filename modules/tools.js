@@ -3,6 +3,7 @@
 
 import { DB } from '../db/indexeddb.js';
 import { openReview } from './review.js';
+import { trackLinks } from './undo.js';
 import { aiState, suggestBoards, AI_UNAVAILABLE, AI_DOWNLOAD } from './ai.js';
 
 const ALL_SITES = { origins: ['*://*/*'] };
@@ -21,14 +22,16 @@ async function _getLinks() {
     .map(bk => ({ bk, id: bk.id, url: bk.url, title: bk.title || bk.url, place: places.get(bk.page_id) }));
 }
 
-const _trashStep = (title) => ({
+const _count = (list) => `${list.length} link${list.length === 1 ? '' : 's'}`;
+
+const TRASH_STEP = {
   applyLabel: 'Move Ticked Links to Trash',
   onApply: async (ticked) => {
-    await DB.bookmarks.updateMany(ticked.map(i => i.id), bk => { bk.trashed_at = Date.now(); });
+    const ids = ticked.map(i => i.id);
+    await trackLinks(`${_count(ids)} moved to Trash`, ids, () => DB.bookmarks.updateMany(ids, bk => { bk.trashed_at = Date.now(); }));
     _refresh();
-    return { title, hint: `Done. ${ticked.length} moved to Trash. You can restore them from there.` };
   }
-});
+};
 
 export async function findDuplicates() {
   const title = 'Duplicate Links';
@@ -48,7 +51,7 @@ export async function findDuplicates() {
   });
 
   if (!items.length) return openReview({ title, hint: 'No duplicates found on your boards.' });
-  openReview({ title, items, hint: 'Ticked copies go to Trash. The one with a note or tags is kept, or else the oldest.', ..._trashStep(title) });
+  openReview({ title, items, hint: 'Ticked copies go to Trash. The one with a note or tags is kept, or else the oldest.', ...TRASH_STEP });
 }
 
 export async function findDeadLinks() {
@@ -71,7 +74,7 @@ export async function findDeadLinks() {
         }
         const items = links.map((l, i) => ({ ...l, detail: `${problems[i]} · ${l.place} · ${l.url}`, problem: problems[i] })).filter(l => l.problem);
         if (!items.length) return { title, hint: `All ${links.length} links work.` };
-        return { title, items, hint: 'Open a link to be sure before you tick it: private or work pages can look dead from here.', ..._trashStep(title) };
+        return { title, items, hint: 'Open a link to be sure before you tick it: private or work pages can look dead from here.', ...TRASH_STEP };
       } finally {
         await chrome.permissions.remove(ALL_SITES);
       }
@@ -113,11 +116,9 @@ const SORTS = {
 };
 
 export async function sortBoard(boardId, boardTitle, by) {
-  if (!confirm(`Sort every page of "${boardTitle}" by ${by}? The order you have now is lost.`)) return;
-  for (const page of await DB.pages.getForBoard(boardId)) {
-    const sorted = (await DB.bookmarks.getForPage(page.id)).sort(SORTS[by]);
-    await DB.bookmarks.updateMany(sorted.map(b => b.id), (bk, i) => { bk.order = i; });
-  }
+  const pages = await DB.pages.getForBoard(boardId);
+  const sorted = (await Promise.all(pages.map(p => DB.bookmarks.getForPage(p.id)))).flatMap(links => links.sort(SORTS[by])).map(b => b.id);
+  await trackLinks(`"${boardTitle}" sorted by ${by}`, sorted, () => DB.bookmarks.updateMany(sorted, (bk, i) => { bk.order = i; }));
   _refresh();
 }
 
@@ -148,29 +149,19 @@ export async function sortWithAi(boardId, boardTitle) {
         .filter(({ target }) => target)
         .map(({ bk, target }) => ({
           id: bk.id, url: bk.url, title: bk.title, checked: true, toPage: target.page.id,
-          before: { page_id: bk.page_id, order: bk.order },
           detail: `Move to ${target.title} › ${target.page.title} · ${bk.url}`
         }));
       if (!items.length) return { title, hint: 'The AI found no better board for these links.' };
-      return { title, items, hint: 'The AI can be wrong. Untick anything that should stay.', applyLabel: 'Move Ticked Links', onApply: (ticked) => _moveLinks(title, ticked) };
+      return { title, items, hint: 'The AI can be wrong. Untick anything that should stay.', applyLabel: 'Move Ticked Links', onApply: _moveLinks };
     }
   });
 }
 
-async function _moveLinks(title, items) {
-  for (const pageId of new Set(items.map(i => i.toPage))) {
-    await DB.bookmarks.moveMany(items.filter(i => i.toPage === pageId).map(i => i.id), pageId);
-  }
-  _refresh();
-  return {
-    title,
-    hint: `Done. ${items.length} moved.`,
-    closeLabel: 'Close',
-    applyLabel: 'Undo',
-    onApply: async () => {
-      const before = new Map(items.map(i => [i.id, i.before]));
-      await DB.bookmarks.updateMany([...before.keys()], bk => Object.assign(bk, before.get(bk.id)));
-      _refresh();
+async function _moveLinks(items) {
+  await trackLinks(`${_count(items)} moved`, items.map(i => i.id), async () => {
+    for (const pageId of new Set(items.map(i => i.toPage))) {
+      await DB.bookmarks.moveMany(items.filter(i => i.toPage === pageId).map(i => i.id), pageId);
     }
-  };
+  });
+  _refresh();
 }

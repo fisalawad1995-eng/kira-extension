@@ -8,6 +8,8 @@
 import { DB } from '../db/indexeddb.js';
 import { createFaviconImg, getFaviconUrl, maxZIndex, setMaxZIndex } from './boards.js';
 import { search } from './search.js';
+import { askText } from './review.js';
+import { say, offerUndo } from './undo.js';
 
 // ─────────────────────────────────────────────
 // 1. AMBIENT CLOCK & GREETING
@@ -126,11 +128,13 @@ export async function initWeatherWidget() {
 
   badge.addEventListener('click', async () => {
     const savedLoc = (await DB.settings.get('weather_location')) || { name: 'Baghdad' };
-    const cityInput = prompt('Enter city name for live weather (e.g. Baghdad, London, Dubai, New York):', savedLoc.name || '');
-    if (!cityInput || !cityInput.trim()) return;
+    askText({ title: 'Live Weather', label: 'City', value: savedLoc.name || '', placeholder: 'e.g. Baghdad, London, Dubai, New York', onSave: setCity });
+  });
+
+  const setCity = async (cityInput) => {
     badge.innerHTML = `<span class="weather-icon">⏳</span><span class="weather-temp">Locating…</span>`;
     try {
-      const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityInput.trim())}&count=1&language=en&format=json`);
+      const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityInput)}&count=1&language=en&format=json`);
       const geoData = await geoRes.json();
       if (geoData.results && geoData.results.length > 0) {
         const loc = geoData.results[0];
@@ -143,14 +147,14 @@ export async function initWeatherWidget() {
         await DB.settings.set('weather_cache', null);
         await _loadAndRenderWeather(badge, true);
       } else {
-        alert(`Could not find city "${cityInput}".`);
+        say(`Could not find the city "${cityInput}".`);
         await _loadAndRenderWeather(badge, false);
       }
     } catch (err) {
       console.error('Weather geocoding error:', err);
       await _loadAndRenderWeather(badge, false);
     }
-  });
+  };
 
   if (isVisible) {
     await _loadAndRenderWeather(badge, false);
@@ -283,9 +287,10 @@ export async function initScratchpadWidget() {
   await switchTab(state.activeTab || 'notes');
 
   // Notes logic
+  let updateStats;
   if (textarea) {
     textarea.value = savedText;
-    const updateStats = () => {
+    updateStats = () => {
       const len = textarea.value.length;
       const words = textarea.value.trim() ? textarea.value.trim().split(/\s+/).length : 0;
       if (charCount) charCount.textContent = `${words} words · ${len} chars`;
@@ -314,11 +319,14 @@ export async function initScratchpadWidget() {
   if (btnClearNotes && textarea) {
     btnClearNotes.addEventListener('click', async () => {
       if (!textarea.value) return;
-      if (confirm('Clear all scratchpad notes?')) {
-        textarea.value = '';
-        await DB.settings.set('scratchpad_text', '');
-        if (charCount) charCount.textContent = '0 words · 0 chars';
-      }
+      const old = textarea.value;
+      const put = (text) => {
+        textarea.value = text;
+        updateStats();
+        return DB.settings.set('scratchpad_text', text);
+      };
+      put('');
+      offerUndo('Notes cleared', () => put([old, textarea.value].filter(Boolean).join('\n')));
     });
   }
 
@@ -356,8 +364,10 @@ export async function initScratchpadWidget() {
       });
 
       row.querySelector('.scratchpad-todo-del').addEventListener('click', () => {
-        todos = todos.filter(t => t.id !== todo.id);
+        const at = todos.indexOf(todo);
+        todos.splice(at, 1);
         saveAndRenderTodos();
+        offerUndo('Task removed', () => { todos.splice(at, 0, todo); return saveAndRenderTodos(); });
       });
 
       todoListEl.appendChild(row);
@@ -386,8 +396,11 @@ export async function initScratchpadWidget() {
 
   if (btnClearDone) {
     btnClearDone.addEventListener('click', () => {
+      const done = todos.filter(t => t.done);
+      if (!done.length) return;
       todos = todos.filter(t => !t.done);
       saveAndRenderTodos();
+      offerUndo('Done tasks cleared', () => { todos.push(...done); return saveAndRenderTodos(); });
     });
   }
 
