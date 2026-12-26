@@ -10,7 +10,10 @@ const { chromium } = require('playwright');
 
 const EXT = path.resolve(__dirname, '..');
 
-async function open(t, { ext = EXT, today = false } = {}) {
+// Closing the guide saves that in the background; a reload within milliseconds would beat it
+const guideSaved = (page) => page.waitForFunction(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('guide_seen')));
+
+async function open(t, { ext = EXT, today = false, guide = false } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'boardtab-'));
   const ctx = await chromium.launchPersistentContext(profile, {
     channel: 'chromium', headless: true, viewport: { width: 1440, height: 850 }, acceptDownloads: true,
@@ -27,12 +30,13 @@ async function open(t, { ext = EXT, today = false } = {}) {
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
   await page.goto(`${base}/newtab/index.html`);
-  await page.click('#btn-close-onboarding');
+  await page.locator('#guide').waitFor();
+  if (!guide) await page.click('#guide-close');
 
   // Run a function in the page with the extension's database: db((DB, arg) => …, arg)
   const db = (fn, arg) => page.evaluate(
     `import('/db/indexeddb.js').then(({ DB }) => (${fn})(DB, ${JSON.stringify(arg)}))`);
-  await page.waitForFunction(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('has_seen_onboarding')));
+  if (!guide) await guideSaved(page);
   if (!today) await db(DB => DB.settings.set('today_added', true)); // no Today card, unless the test is about it
   const reload = async () => { await page.reload(); await page.waitForSelector('#workspace-container > *'); };
   return { ctx, base, page, db, reload, errors, dialogs };
@@ -1437,7 +1441,7 @@ describe('11. ask Board Tab and suggest tags', { concurrency: 4 }, () => {
     assert.ok(!JSON.stringify(await page.evaluate(() => window.aiLog)).includes('secret'));
     await rows(page).filter({ hasText: 'Chrome' }).locator('input').check();
     const [tab] = await Promise.all([ctx.waitForEvent('page'), page.click('#btn-review-apply')]);
-    await page.waitForFunction(() => chrome.tabs.query({}).then(all => all.some(t => (t.url || t.pendingUrl).includes('chromesoup'))));
+    await page.waitForFunction(() => chrome.tabs.query({}).then(all => all.some(t => (t.url || t.pendingUrl || '').includes('chromesoup'))));
     await tab.close();
     assert.equal(await page.evaluate(() => window.aiLog.destroyed), 3); // the request, the one batch, its session
   });
@@ -1542,5 +1546,83 @@ describe('11. ask Board Tab and suggest tags', { concurrency: 4 }, () => {
     await page.click('#toast button');
     await column(page, 'Inbox').getByText('#machine-learning').waitFor({ state: 'detached' });
     assert.deepEqual(await tags(), ['cooking', '', '', '', '']);
+  });
+});
+
+describe('12. the guide', { concurrency: 4 }, () => {
+  const step = (page, title) => page.locator('#guide', { hasText: title }).waitFor();
+
+  test('a new person does every step on the real page, and it does not come back', async (t) => {
+    const { page, db, reload, errors } = await open(t, { guide: true });
+    await step(page, 'Welcome to Board Tab');
+    await page.click('#guide-next');
+    await step(page, 'Make a board');
+    const ring = await page.locator('.guide-ring').boundingBox();
+    const button = await page.locator('#btn-add-board').boundingBox();
+    assert.ok(Math.abs(ring.x + ring.width / 2 - button.x - button.width / 2) < 2, 'points at the button');
+    await page.click('#btn-add-board');
+    await page.fill('#new-board-title', 'Kitchen');
+    await page.keyboard.press('Enter');
+    await step(page, 'Add a link');
+    await column(page, 'Kitchen').locator('.board-header-btn[title="Add bookmark"]').click();
+    await page.fill('#new-link-url', 'https://bread.example/');
+    await page.click('#btn-confirm-add');
+    await step(page, 'Right-click a link');
+    await page.locator('.bookmark-item').click({ button: 'right' });
+    await page.waitForTimeout(1500);
+    await step(page, 'Right-click a link'); // waits while the menu is open
+    await page.mouse.click(1200, 700);
+    await step(page, 'pictures');
+    await column(page, 'Kitchen').locator('.board-header').click({ button: 'right' });
+    await page.locator('.context-menu button', { hasText: 'Show as Pictures' }).click();
+    await step(page, 'live card');
+    await addCard(page, 'Sticky Note');
+    await step(page, 'Find anything');
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Escape'); // closes the search, not the guide
+    await step(page, "That's the tour");
+    await page.click('#guide-next');
+    await page.locator('#guide').waitFor({ state: 'hidden' });
+    await guideSaved(page);
+    await reload();
+    await page.waitForTimeout(400);
+    assert.ok(await page.locator('#guide').isHidden());
+    assert.equal(await db(DB => DB.settings.get('guide_seen')), 3);
+    assert.deepEqual(errors, []);
+  });
+
+  test('after the update: offers the tour once and leaves out the basics', async (t) => {
+    const { page, db, reload } = await open(t);
+    await db(seed);
+    await db(async (DB) => { await DB.settings.set('has_seen_onboarding', true); await DB.settings.set('guide_seen', null); });
+    await reload();
+    await step(page, 'Board Tab 3.0');
+    await page.click('#guide-next');
+    await step(page, 'Right-click a link');
+    for (const title of ['pictures', 'live card', 'Find anything']) { await page.click('#guide-next'); await step(page, title); } // Skip
+    await page.keyboard.press('Escape');
+    await page.locator('#guide').waitFor({ state: 'hidden' });
+    await guideSaved(page);
+    assert.ok(await page.locator('.guide-ring').isHidden());
+    await reload();
+    await page.waitForTimeout(400);
+    assert.ok(await page.locator('#guide').isHidden());
+  });
+
+  test('comes back with the ? button, the ? key and Ctrl+K, and skips what is not there', async (t) => {
+    const { page } = await open(t);
+    await page.click('#btn-guide');
+    await step(page, 'Make a board');
+    await page.click('#guide-next');
+    await step(page, 'live card'); // no board, so nothing to point at for the steps between
+    await page.click('#guide-close');
+    await page.keyboard.press('?');
+    await step(page, 'Make a board');
+    await page.click('#guide-close');
+    await command(page, 'guide');
+    await step(page, 'Make a board');
+    await page.click('#btn-guide'); // a second start does not leave two running
+    assert.equal(await page.locator('#guide:visible').count(), 1);
   });
 });

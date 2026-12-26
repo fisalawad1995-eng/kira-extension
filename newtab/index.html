@@ -126,6 +126,13 @@
           <circle cx="12" cy="12" r="3" />
         </svg>
       </button>
+      <button id="btn-guide" class="btn btn-icon" title="Show the tour (?)" aria-label="Show the tour">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-2.9 2.6-2.9 4" />
+          <line x1="12" y1="17.5" x2="12" y2="17.6" />
+        </svg>
+      </button>
       <button id="btn-open-settings" class="floating-settings-btn" title="Style settings">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
@@ -550,36 +557,6 @@
           <button id="btn-cancel-stash" class="btn-cancel-red"
             style="width:100%; justify-content:center;">Cancel</button>
         </div>
-      </div>
-    </div>
-
-    <!-- ══════════════════════════════
-       ONBOARDING MODAL
-  ══════════════════════════════ -->
-    <div id="onboarding-modal" class="modal hidden">
-      <div class="custom-link-content" style="text-align: center; gap: 20px;">
-        <h2 style="font-size: 24px; margin-bottom: 8px;">Welcome to Board Tab</h2>
-        <div
-          style="text-align: left; background: rgba(0,0,0,0.2); padding: 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1);">
-          <h3 style="margin-bottom: 12px; color: var(--color-accent); font-size: 18px;">Organize Bookmarks</h3>
-          <ul
-            style="list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 15px; color: var(--text-secondary);">
-            <li style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.5" style="color: var(--color-accent);">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg> Create Pages</li>
-            <li style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.5" style="color: var(--color-accent);">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg> Group links into Boards</li>
-            <li style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24"
-                fill="none" stroke="currentColor" stroke-width="2.5" style="color: var(--color-accent);">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg> Drag & Drop to rearrange</li>
-          </ul>
-        </div>
-        <button id="btn-close-onboarding" class="btn-purple"
-          style="width: 100%; justify-content: center; padding: 12px; font-size: 16px;">Get Started</button>
       </div>
     </div>
 

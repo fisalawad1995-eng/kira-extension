@@ -6,6 +6,7 @@ import { refreshSearchIndex, getNativeFolders, search, parseTags } from '../modu
 import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
 import { openReview, closeReview, askText } from '../modules/review.js';
 import { say, offerUndo } from '../modules/undo.js';
+import { offerGuide, startGuide } from '../modules/guide.js';
 import { getPictures, cleanPictures } from '../modules/pictures.js';
 import { findDuplicates, findDeadLinks, sortBoard, sortWithAi, askBoardTab, suggestBoardTags } from '../modules/tools.js';
 import {
@@ -99,10 +100,6 @@ const addPageModal = document.getElementById('add-page-modal');
 const newPageTitleInput = document.getElementById('new-page-title');
 const btnConfirmAddPage = document.getElementById('btn-confirm-add-page');
 const btnCancelAddPage = document.getElementById('btn-cancel-add-page');
-
-// Onboarding Modal
-const onboardingModal = document.getElementById('onboarding-modal');
-const btnCloseOnboarding = document.getElementById('btn-close-onboarding');
 
 let currentAddTarget = null; // { type, boardId?, folderId?, pageId? }
 let searchDebounce = null;
@@ -217,6 +214,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
     onAsk: askBoardTab,
     onSuggestTags: suggestBoardTags,
     onBackup: exportAll,
+    onGuide: startGuide,
     onOpenSidePanel: async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }),
     onEscapeAll: () => {
       closeReview();
@@ -238,17 +236,8 @@ let activeBoardId = null;   // tracks the board column last interacted with
     refreshTimer = setTimeout(renderAll, 150);
   });
 
-  // Onboarding
-  if (btnCloseOnboarding) {
-    btnCloseOnboarding.addEventListener('click', async () => {
-      onboardingModal.classList.add('hidden');
-      await DB.settings.set('has_seen_onboarding', true);
-    });
-  }
-  const hasSeenOnboarding = await DB.settings.get('has_seen_onboarding');
-  if (!hasSeenOnboarding && onboardingModal) {
-    onboardingModal.classList.remove('hidden');
-  }
+  document.getElementById('btn-guide').addEventListener('click', startGuide);
+  await offerGuide();
 })();
 
 // ─────────────────────────────────────────────

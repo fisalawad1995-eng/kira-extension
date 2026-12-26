@@ -748,6 +748,14 @@ export function initSpotlightAndShortcuts(actions) {
     },
     {
       type: 'command',
+      icon: '❔',
+      title: 'Show the Guide',
+      subtitle: 'A tour where you try each thing yourself',
+      shortcut: '?',
+      run: actions.onGuide
+    },
+    {
+      type: 'command',
       icon: '💬',
       title: 'Ask Board Tab',
       subtitle: 'Find or move links in your own words, with AI on this computer',
@@ -1028,6 +1036,9 @@ export function initSpotlightAndShortcuts(actions) {
     if (e.key === '/') {
       e.preventDefault();
       openSpotlight('');
+    } else if (e.key === '?') {
+      e.preventDefault();
+      actions.onGuide();
     } else if (k === 'b') {
       e.preventDefault();
       if (actions.onNewBoard) actions.onNewBoard();
