@@ -8,6 +8,26 @@ Your new tab as a visual bookmark workspace. This guide covers every feature.
 
 ---
 
+## New in 3.0
+
+- **A guide you can try**: a short tour points at the real buttons and moves on when you have tried them. Press `?` (or the **?** button) to see it again.
+- **Undo instead of questions**: deleting, moving, sorting, tagging and tidying happen at once, with an *Undo* button. `Ctrl+Z` takes back the last 20 actions of the page you are on. Only things that cannot be undone still ask first.
+- **Live cards** (*+ Card*): a to-do list, a sticky note, a focus timer and a countdown that sit between your boards. The timer rings even when Board Tab is closed.
+- **Today card**: your reminders, open tasks, most used links, and links you have not opened for 90 days, one at a time, to keep, move or trash. It comes by itself once; delete it if you do not want it.
+- **Reminders**: right-click a link › *Remind Me…*. Chrome shows a message at that time. If Chrome was closed, it comes when Chrome opens again. The reminder is done once you open the link.
+- **Picture boards**: board menu `⋯` › *Show as Pictures*. The save popup takes a small picture of the page (untick *Keep a small picture of the page* to skip it). Links saved earlier show their icon.
+- **Side panel**: your boards beside any page. Open it from the save popup, from the right-click menu of a page, or with `Ctrl+K`. Save the page with one click, search, and open links.
+- **Tab groups**: board menu › *Open as Tab Group*, and *Stash Tabs* can save one tab group.
+- **Two more AI skills**, with the same model and the same rules as in 2.1 (nothing leaves your computer):
+  - *Ask Board Tab* (`Ctrl+K`): type what you want, like `find the bread recipe` or `move video links to Play`. You see the list first and tick what should happen.
+  - *Suggest tags for "board" with AI* (`Ctrl+K`, then `>suggest`): up to 3 tags for each link without one.
+
+**New permissions, and why:** *alarms* and *notifications* for timers and reminders, *sidePanel* for the side panel, *tabGroups* for tab groups. For reminders to show, your computer's own notification settings must allow Chrome.
+
+**What stays on your computer:** pictures, and the count of how often you open a link. Neither is in the backup file.
+
+---
+
 ## New in 2.1
 
 - **Your bookmarks are safer**
@@ -134,12 +154,15 @@ A centralized search and command runner for high-velocity navigation.
   - Theme, layout, scratchpad, privacy blur, tidy up
   - New board, stash tabs, import, trash, backup
   - Find duplicate links, find dead links, sort a board
+  - Add a live card, open the side panel, ask Board Tab, suggest tags, show the guide
 - **Global Single-Key Shortcuts**:
   - `B`: Add Board
   - `S`: Stash Open Tabs
   - `N`: Open or Close the Scratchpad
   - `P`: Toggle Privacy Blur
   - `T`: Tidy Up the Canvas
+  - `?`: Show the Guide
+  - `Ctrl+Z`: Undo
   - `Esc`: Close any active modal or menu
 
 ---
