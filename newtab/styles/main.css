@@ -485,6 +485,53 @@ body[data-theme="light"] .card-body .scratchpad-todo-input {
   color: var(--text-primary);
 }
 
+.today-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.today-heading {
+  font-size: var(--font-size-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.today-hint {
+  font-size: 12px;
+}
+
+.today-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.today-row a {
+  color: var(--text-primary);
+}
+
+.today-row a:hover {
+  text-decoration: underline;
+}
+
+.today-time {
+  flex: none;
+  font-size: 11px;
+}
+
+.today-row.due .today-time {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.today-old select {
+  max-width: 120px;
+}
+
 /* Drag states */
 .board-column-header-handle {
   cursor: grab;

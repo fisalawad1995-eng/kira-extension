@@ -7,6 +7,7 @@ import { applyMode, applyAccent } from '../modules/theme.js';
 import { createFaviconImg, pageOptions } from '../modules/boards.js';
 import { takePicture, keepPicture } from '../modules/pictures.js';
 import { offerUndo } from '../modules/undo.js';
+import { watchOpens } from '../modules/reminders.js';
 
 const MAX_RESULTS = 50;
 const $ = (id) => document.getElementById(id);
@@ -129,6 +130,7 @@ async function followTab() {
 }
 
 await initDB();
+watchOpens();
 await draw();
 await followTab();
 $('btn-add').addEventListener('click', add);

@@ -9,6 +9,7 @@ import { DB } from '../db/indexeddb.js';
 import { createFaviconImg, getFaviconUrl, maxZIndex, setMaxZIndex } from './boards.js';
 import { search } from './search.js';
 import { askText } from './review.js';
+import { linksOpened } from './reminders.js';
 import { CARD_TYPES, addCard, drawTodos, newTodo } from './cards.js';
 import { say, offerUndo } from './undo.js';
 
@@ -362,6 +363,10 @@ export async function initScratchpadWidget() {
   });
 
   renderTodos();
+  window.addEventListener('boardtab:tasks', async () => { // ticked in the Today card
+    todos = (await DB.settings.get('scratchpad_todos')) || [];
+    renderTodos();
+  });
 
   // Draggable header
   if (headerHandle) {
@@ -906,6 +911,7 @@ export function initSpotlightAndShortcuts(actions) {
   const _executeItem = (item, modKey = false) => {
     if (!item) return;
     if (item.type === 'bookmark') {
+      linksOpened([item.url]);
       if (modKey) {
         chrome.tabs.create({ url: item.url, active: false });
       } else {

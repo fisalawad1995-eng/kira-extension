@@ -1,11 +1,12 @@
 // Board Tab — Live Cards
-// Cards that sit between the boards: to-do list, sticky note, focus timer, countdown. All of them live in the setting "cards".
+// Cards that sit between the boards: to-do list, sticky note, focus timer, countdown, Today. All of them live in the setting "cards".
 
 import { DB } from '../db/indexeddb.js';
 import { buildCardColumn, applyColumnAccent, openMenu } from './boards.js';
 import { askText } from './review.js';
 import { offerUndo } from './undo.js';
 import { syncAlarms } from './alarms.js';
+import { buildToday } from './today.js';
 
 const TIMER_MINUTES = [5, 15, 25, 45, 60];
 const NOTE_SAVE_MS = 200;
@@ -16,7 +17,8 @@ const TYPES = {
   todo: { icon: '✅', name: 'To-do List', fresh: { items: [] }, build: _buildTodo },
   note: { icon: '📝', name: 'Sticky Note', fresh: { text: '' }, build: _buildNote },
   timer: { icon: '⏱️', name: 'Focus Timer', fresh: { minutes: 25, endsAt: null, left: null }, build: _buildTimer },
-  countdown: { icon: '📅', name: 'Countdown', fresh: { date: '' }, build: _buildCountdown }
+  countdown: { icon: '📅', name: 'Countdown', fresh: { date: '' }, build: _buildCountdown },
+  today: { icon: '☀️', name: 'Today', fresh: {}, build: buildToday }
 };
 export const CARD_TYPES = Object.entries(TYPES).map(([type, { icon, name }]) => ({ type, icon, name }));
 
@@ -76,6 +78,16 @@ export async function setCardTrashed(id, trashed) {
 export const getTrashedCards = async () => ((await DB.settings.get('cards')) || []).filter(c => c.trashed_at);
 export const deleteCard = (id) => DB.settings.update('cards', cards => cards.filter(c => c.id !== id));
 
+/** The Today card comes by itself once, as soon as there is a board. After that it is an ordinary card: deleted means deleted. */
+export async function addTodayOnce() {
+  if (await DB.settings.get('today_added') || !(await DB.boards.getAll()).length) return;
+  await DB.settings.set('today_added', true);
+  const id = 'card_today'; // fixed, so two pages that start together do not add two
+  await DB.settings.update('cards', cards => [...(cards || []).filter(c => c.id !== id), _newCard(id, 'today', TYPES.today.name)]);
+}
+
+const _newCard = (id, type, title) => ({ id, type, title, accent: null, ...TYPES[type].fresh });
+
 /** The menu under the + Card button. */
 export function openCardMenu(button) {
   const { left, bottom } = button.getBoundingClientRect();
@@ -85,7 +97,7 @@ export function openCardMenu(button) {
 export function addCard(type) {
   const add = async (title) => {
     const id = `card_${crypto.randomUUID()}`;
-    await DB.settings.update('cards', cards => [...(cards || []), { id, type, title, accent: null, ...TYPES[type].fresh }]);
+    await DB.settings.update('cards', cards => [...(cards || []), _newCard(id, type, title)]);
     // Once it is on the page: show it, and be ready to type
     window.addEventListener('boardtab:rendered', () => {
       const el = _built.get(id)?.el;

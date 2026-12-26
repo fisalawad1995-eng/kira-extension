@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 
 const EXT = path.resolve(__dirname, '..');
 
-async function open(t, { ext = EXT } = {}) {
+async function open(t, { ext = EXT, today = false } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'boardtab-'));
   const ctx = await chromium.launchPersistentContext(profile, {
     channel: 'chromium', headless: true, viewport: { width: 1440, height: 850 }, acceptDownloads: true,
@@ -33,6 +33,7 @@ async function open(t, { ext = EXT } = {}) {
   const db = (fn, arg) => page.evaluate(
     `import('/db/indexeddb.js').then(({ DB }) => (${fn})(DB, ${JSON.stringify(arg)}))`);
   await page.waitForFunction(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('has_seen_onboarding')));
+  if (!today) await db(DB => DB.settings.set('today_added', true)); // no Today card, unless the test is about it
   const reload = async () => { await page.reload(); await page.waitForSelector('#workspace-container > *'); };
   return { ctx, base, page, db, reload, errors, dialogs };
 }
@@ -144,7 +145,11 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
   test('backup and restore bring everything back and keep newer items', async (t) => {
     const { page, db, reload } = await open(t);
     const ids = await db(seed);
-    await db(async (DB, ids) => { await DB.bookmarks.softDelete(ids.gamma); await DB.settings.set('scratchpad_text', 'hello'); }, ids);
+    await db(async (DB, ids) => {
+      await DB.bookmarks.softDelete(ids.gamma);
+      await DB.settings.set('scratchpad_text', 'hello');
+      await DB.settings.set('cards', [{ id: 'card_old', type: 'note', title: 'Old note', text: 'back' }]);
+    }, ids);
     await reload();
     await page.click('#btn-open-settings');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#btn-backup')]);
@@ -157,6 +162,7 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
       await DB.boards.hardDelete(ids.board);
       await DB.settings.set('scratchpad_text', '');
       await DB.boards.create('Newer');
+      await DB.settings.set('cards', [{ id: 'card_new', type: 'note', title: 'Newer note', text: 'keep' }]);
     }, ids);
     await Promise.all([
       page.waitForEvent('load'),
@@ -168,6 +174,8 @@ describe('1. bookmarks are safe', { concurrency: 4 }, () => {
     for (const store of ['pages', 'bookmarks']) assert.deepEqual(after[store], before[store]);
     assert.deepEqual(after.boards.map(b => b.title).sort(), ['Newer', 'Work']);
     assert.equal(after.settings.find(s => s.key === 'scratchpad_text').value, 'hello');
+    for (const title of ['Old note', 'Newer note']) await column(page, title).waitFor();
+    assert.ok(!JSON.parse(fs.readFileSync(file, 'utf8')).settings.some(s => s.key === 'link_opens')); // stays on this computer
   });
 
   test('a broken backup changes nothing', async (t) => {
@@ -1228,5 +1236,174 @@ describe('9. side panel and tab groups', { concurrency: 4 }, () => {
 
     await page.click('#btn-stash-tabs'); // no groups left: no choice to make
     assert.ok(await page.locator('#stash-source').isHidden());
+  });
+});
+
+describe('10. reminders and the Today card', { concurrency: 4 }, () => {
+  const DAY = 86_400_000;
+  const today = (page) => page.locator('.live-card', { has: page.locator('.board-header-title', { hasText: 'Today' }) });
+  const remind = async (page, row, item) => {
+    await row.click({ button: 'right' });
+    await page.locator('.context-menu button', { hasText: 'Remind Me' }).click();
+    await page.locator('.context-menu button', { hasText: item }).click();
+  };
+  const usedLongAgo = async (DB, ids) => { // counting began 100 days ago, everything was saved 200 days ago
+    const now = Date.now(), DAY = 86_400_000;
+    await DB.settings.set('link_opens', { since: now - 100 * DAY, urls: { 'https://gamma.example/': [3, now - 2 * DAY] } });
+    for (const [i, id] of [ids.alpha, ids.beta, ids.gamma].entries()) await DB.bookmarks.save({ ...await DB.bookmarks.get(id), created_at: now - (200 - i) * DAY });
+  };
+
+  test('tonight, tomorrow and next week are the right times', async (t) => {
+    const { page } = await open(t);
+    const times = (...now) => page.evaluate((now) => import('/modules/reminders.js').then(m => m.remindTimes(new Date(...now)).map(({ label, at }) => {
+      const d = new Date(at);
+      return `${label} ${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    })), now);
+    assert.deepEqual(await times(2026, 11, 26, 10, 0), ['Tonight 12/26 20:00', 'Tomorrow 12/27 9:00', 'Next week 1/2 9:00']);
+    assert.deepEqual(await times(2026, 11, 31, 23, 30), ['In 1 hour 1/1 0:30', 'Tomorrow 1/1 9:00', 'Next week 1/7 9:00']);
+  });
+
+  test('a reminder for a board link and a Chrome link: set, shown, undone, removed', async (t) => {
+    const { page, db, reload } = await open(t, { today: true });
+    await db(seed);
+    await page.evaluate(() => chrome.bookmarks.create({ parentId: '1', title: 'Chrome link', url: 'https://c.example/' }));
+    await reload();
+    const alarms = () => page.evaluate(() => chrome.alarms.getAll().then(all => all.length));
+    const row = (name) => page.locator('.bookmark-item', { hasText: name });
+    await remind(page, row('Alpha'), 'Tomorrow');
+    await today(page).getByText('Alpha').waitFor();
+    assert.equal(await alarms(), 1);
+    await page.click('#toast button');
+    await today(page).getByText('Alpha').waitFor({ state: 'detached' });
+    assert.equal(await alarms(), 0);
+
+    await remind(page, row('Alpha'), 'Tomorrow');
+    await remind(page, row('Alpha'), 'Next week'); // replaces the first
+    await remind(page, row('Chrome link'), 'Tomorrow');
+    await today(page).getByText('Chrome link').waitFor();
+    await reload();
+    await today(page).getByText('Chrome link').waitFor();
+    assert.deepEqual(await today(page).locator('.bookmark-title').allTextContents(), ['Chrome link', 'Alpha']); // soonest first
+    assert.equal(await alarms(), 2);
+    await today(page).locator('.today-row', { hasText: 'Chrome link' }).getByRole('button', { name: 'Remove reminder' }).click();
+    await today(page).getByText('Chrome link').waitFor({ state: 'detached' });
+    await remind(page, row('Alpha'), 'Remove');
+    await today(page).getByText('Alpha').waitFor({ state: 'detached' });
+    assert.equal(await alarms(), 0);
+  });
+
+  test('a reminder rings once, also when its time passed while Chrome was closed, and is done when the link opens', async (t) => {
+    const { ctx, page, db, reload } = await open(t, { today: true });
+    const ids = await db(seed);
+    await db((DB, id) => DB.bookmarks.softDelete(id), ids.beta);
+    await reload();
+    await page.evaluate(ids => import('/modules/alarms.js').then(async ({ putReminder }) => {
+      for (const id of [ids.alpha, ids.beta]) await putReminder(id, { id, at: Date.now() - 1000, rung: false });
+    }), ids);
+    const shown = () => page.evaluate(() => chrome.notifications.getAll().then(Object.keys));
+    await today(page).locator('.today-row.due', { hasText: 'Alpha' }).waitFor();
+    await page.waitForFunction(() => chrome.alarms.getAll().then(all => !all.length)); // both went off
+    await page.waitForFunction(() => import('/db/indexeddb.js').then(m => m.DB.settings.get('reminders')).then(all => all.every(r => r.rung)));
+    assert.deepEqual(await shown(), [`reminder:${ids.alpha}`]); // Beta is in Trash
+
+    const [sw] = ctx.serviceWorkers();
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), sw.evaluate(id => chrome.notifications.onClicked.dispatch(id), `reminder:${ids.alpha}`)]);
+    await today(page).getByText('Alpha').first().waitFor(); // now under "most used"
+    await today(page).locator('.today-row.due').waitFor({ state: 'detached' });
+    assert.match(await sw.evaluate(async () => (await chrome.tabs.query({})).map(t => t.url || t.pendingUrl).join()), /alpha\.example/);
+    assert.deepEqual(await shown(), []);
+    await tab.close();
+  });
+
+  test('opened links are counted everywhere, and the most used come first', async (t) => {
+    const { base, page, db, reload } = await open(t, { today: true });
+    await db(seed);
+    await reload();
+    const counts = () => db(async DB => Object.fromEntries(Object.entries((await DB.settings.get('link_opens')).urls).map(([u, [n]]) => [new URL(u).host[0], n])));
+    const until = async (want) => { for (let i = 0; i < 30 && JSON.stringify(await counts()) !== JSON.stringify(want); i++) await page.waitForTimeout(100); assert.deepEqual(await counts(), want); };
+    await page.locator('.bookmark-item a', { hasText: 'Alpha' }).click(); // leaves this page
+    await page.waitForURL(url => !url.href.startsWith(base)).catch(() => {});
+    await page.goto(`${base}/newtab/index.html`);
+    await until({ a: 1 });
+    await page.locator('.bookmark-item a', { hasText: 'Alpha' }).click({ modifiers: ['Control'] });
+    await until({ a: 2 });
+    await page.fill('#search-input', 'gamma');
+    await page.locator('.search-result-item').click({ button: 'middle' });
+    await until({ a: 2, g: 1 });
+    await column(page, 'Work').locator('.board-open-all-btn').click();
+    await until({ a: 3, g: 1 });
+    await page.keyboard.press('Control+k');
+    await page.fill('#spotlight-input', 'beta');
+    await page.keyboard.press('Enter');
+    await until({ a: 3, g: 1, b: 1 });
+    await page.bringToFront();
+    await page.locator('.bookmark-item', { hasText: 'Alpha' }).locator('.bookmark-select').click();
+    await page.locator('.bookmark-item a', { hasText: 'Alpha' }).click(); // only unticks it
+    await reload();
+    assert.equal(await today(page).locator('.bookmark-title').first().textContent(), 'Alpha');
+    await until({ a: 3, g: 1, b: 1 });
+  });
+
+  test('tasks can be ticked from Today', async (t) => {
+    const { page, db, reload } = await open(t, { today: true });
+    await db(seed);
+    await db(async (DB) => {
+      await DB.settings.set('scratchpad_todos', [{ id: 'a', text: 'Call home', done: false }, { id: 'b', text: 'Old', done: true }]);
+      await DB.settings.set('cards', [{ id: 'card_1', type: 'todo', title: 'Shopping', items: [{ id: 'm', text: 'Milk', done: false }] }]);
+    });
+    await reload();
+    assert.deepEqual(await today(page).locator('.scratchpad-todo-text').allTextContents(), ['Call home', 'Milk']);
+    await today(page).getByText('Milk').click();
+    await today(page).getByText('Milk').waitFor({ state: 'detached' });
+    assert.ok(await column(page, 'Shopping').locator('input[type="checkbox"]').isChecked());
+    await today(page).getByText('Call home').click();
+    await page.locator('#scratchpad-todo-badge').waitFor({ state: 'hidden' });
+    await page.keyboard.press('Control+z');
+    await today(page).getByText('Call home').waitFor();
+    await column(page, 'Shopping').locator('.scratchpad-todo-input').fill('Eggs');
+    await page.keyboard.press('Enter');
+    await today(page).getByText('Eggs').waitFor();
+  });
+
+  test('links not opened in 90 days: keep, move or trash, one at a time', async (t) => {
+    const { page, db, reload } = await open(t, { today: true });
+    const ids = await db(seed);
+    await db(usedLongAgo, ids);
+    await reload();
+    const old = today(page).locator('.today-old');
+    await old.getByText('Alpha').waitFor();
+    assert.match(await old.innerText(), /2 links/i);
+    await old.getByRole('button', { name: 'Keep' }).click();
+    await old.getByText('Beta').waitFor();
+    await old.locator('select').selectOption(ids.first);
+    await old.waitFor({ state: 'detached' }); // Gamma was opened two days ago
+    assert.equal((await db((DB, id) => DB.bookmarks.get(id), ids.beta)).page_id, ids.first);
+    await page.keyboard.press('Control+z');
+    await old.getByText('Beta').waitFor();
+    await old.getByRole('button', { name: 'Trash' }).click();
+    await old.waitFor({ state: 'detached' });
+    assert.ok((await db((DB, id) => DB.bookmarks.get(id), ids.beta)).trashed_at);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await old.getByText('Alpha').waitFor(); // undoing Keep works too
+    await reload();
+    await old.getByText('Alpha').waitFor();
+  });
+
+  test('the Today card comes once, says when old links will show, and stays away when deleted', async (t) => {
+    const { page, db, reload } = await open(t, { today: true });
+    await page.reload();
+    await page.locator('.empty-hint').waitFor(); // nothing to show yet
+    await db(seed);
+    await reload();
+    await today(page).waitFor();
+    const date = await page.evaluate(() => new Date(Date.now() + 90 * 86400000).toLocaleDateString([], { month: 'long', day: 'numeric' }));
+    assert.match(await today(page).innerText(), new RegExp(date));
+    await cardMenu(page, today(page), 'Delete');
+    await today(page).waitFor({ state: 'detached' });
+    await reload();
+    await page.waitForTimeout(300);
+    assert.equal(await today(page).count(), 0);
+    await addCard(page, 'Today');
   });
 });

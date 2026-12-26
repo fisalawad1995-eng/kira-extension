@@ -5,7 +5,7 @@ import { DB } from '../db/indexeddb.js';
 
 const KEEP = 20;
 const SHOW_MS = 8000;
-const LINK_FIELDS = ['page_id', 'order', 'tags', 'trashed_at'];
+const LINK_FIELDS = ['page_id', 'order', 'tags', 'trashed_at', 'kept_at'];
 const _actions = []; // { text, undo }
 let _hideTimer = null;
 let _working = Promise.resolve();

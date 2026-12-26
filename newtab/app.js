@@ -30,7 +30,9 @@ import {
 import { initQuickSaveListener } from '../modules/quick-save.js';
 import { importFromChromeBookmarks, importFromHtmlFile } from '../modules/import.js';
 import { importFromJson, exportAll } from '../modules/export.js';
-import { buildCards, openCardMenu, getTrashedCards, setCardTrashed, deleteCard } from '../modules/cards.js';
+import { watchOpens } from '../modules/reminders.js';
+import { syncAlarms } from '../modules/alarms.js';
+import { buildCards, openCardMenu, getTrashedCards, setCardTrashed, deleteCard, addTodayOnce } from '../modules/cards.js';
 import {
   initAmbientClock, initWeatherWidget, initScratchpadWidget, initSessionStash,
   initSpotlightAndShortcuts, initCanvasPan
@@ -118,6 +120,11 @@ let activeBoardId = null;   // tracks the board column last interacted with
   initQuickSaveListener();
   await purgeExpiredTrash();
   await DB.bookmarks.rescueLost();
+
+  await addTodayOnce();
+  await DB.settings.update('link_opens', opens => opens || { since: Date.now(), urls: {} });
+  watchOpens();
+  syncAlarms();
 
   const savedLayout = (await DB.settings.get('layout_mode')) || 'canvas';
   setLayoutMode(savedLayout);

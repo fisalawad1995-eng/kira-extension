@@ -10,6 +10,7 @@ import { attachSelect } from './selection.js';
 import { openReview } from './review.js';
 import { offerUndo, trackLinks } from './undo.js';
 import { keepPicture, removePicture } from './pictures.js';
+import { openRemindMenu, linksOpened } from './reminders.js';
 
 // ─────────────────────────────────────────────
 // State
@@ -489,7 +490,7 @@ export function buildBookmarkRow(title, url, opts) {
 
   wrapper.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    _showBookmarkRowMenu(e, { url, opts, deleteLabel, picture, onRename: opts.onRename ? startRename : null });
+    _showBookmarkRowMenu(e, { title, url, opts, deleteLabel, picture, onRename: opts.onRename ? startRename : null });
   });
 
   wrapper.addEventListener('dragstart', (e) => {
@@ -1036,7 +1037,7 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   setTimeout(() => document.addEventListener('click', _closeAnyOpenMenu, { once: true }), 0);
 }
 
-function _showBookmarkRowMenu(e, { url, opts, deleteLabel, picture, onRename }) {
+function _showBookmarkRowMenu(e, { title, url, opts, deleteLabel, picture, onRename }) {
   _closeAnyOpenMenu();
   const menu = document.createElement('div');
   menu.className = 'context-menu';
@@ -1059,6 +1060,11 @@ function _showBookmarkRowMenu(e, { url, opts, deleteLabel, picture, onRename }) 
     detailsBtn.addEventListener('click', () => { _closeAnyOpenMenu(); opts.onEditDetails(); });
     menu.appendChild(detailsBtn);
   }
+
+  const remindBtn = document.createElement('button');
+  remindBtn.innerHTML = _iconBell + ' Remind Me…';
+  remindBtn.addEventListener('click', () => openRemindMenu(e.clientX, e.clientY, { id: opts.itemId, title }));
+  menu.appendChild(remindBtn);
 
   const copyBtn = document.createElement('button');
   copyBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> Copy Link`;
@@ -1138,7 +1144,7 @@ function _openAsGroup(urls, title) {
 
 function _askWhenMany(all, openAll) {
   const urls = all.filter(Boolean);
-  const open = () => openAll(urls);
+  const open = () => { linksOpened(urls); return openAll(urls); };
   if (urls.length > 8) openReview({ title: `Open ${urls.length} tabs?`, hint: 'Many tabs at once can slow the computer down.', applyLabel: 'Open Them', onApply: open });
   else if (urls.length) open();
 }
@@ -1156,6 +1162,7 @@ function _buildEmptyState(msg) {
 // ─────────────────────────────────────────────
 // SVG icon snippets
 // ─────────────────────────────────────────────
+const _iconBell = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>`;
 const _iconOpenAll = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
 const _iconEdit = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>`;
 const _iconDelete = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;

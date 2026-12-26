@@ -1,9 +1,10 @@
 // Board Tab — Service Worker (MV3)
 // Handles: Quick Save shortcut, context menu registration, message routing, alarms.
 
-import { syncAlarms, ring } from '../modules/alarms.js';
+import { syncAlarms, ring, answer, countOpens } from '../modules/alarms.js';
 
 chrome.alarms.onAlarm.addListener((alarm) => ring(alarm.name));
+chrome.notifications.onClicked.addListener(answer);
 chrome.runtime.onStartup.addListener(syncAlarms); // Chrome may forget alarms when it closes
 
 // ─────────────────────────────────────────────
@@ -93,8 +94,8 @@ function _dispatchQuickSave(tab) {
   });
 }
 
-// Keep service worker alive during Quick Save (MV3 best practice)
-chrome.runtime.onMessage.addListener((_msg, _sender, sendResponse) => {
-  sendResponse({});
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'LINKS_OPENED') countOpens(msg.urls).finally(sendResponse); // the answer keeps this awake until it is written
+  else sendResponse({});
   return true;
 });
