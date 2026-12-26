@@ -155,7 +155,7 @@ export function buildFolderColumn(title, folderId, items, handlers) {
       onOpenAll: () => handlers.onOpenAll(false),
       onRename: handlers.onRename,
       onDelete: handlers.onDelete,
-      deleteLabel: 'Delete Folder',
+      deleteLabel: 'Hide Folder',
       onExportBoard: null, // folders don't support JSON export
       currentAccent: handlers.accentColor || null,
       onSelectAccent: async (hex) => {
@@ -174,7 +174,7 @@ export function buildFolderColumn(title, folderId, items, handlers) {
   items.forEach(item => list.appendChild(buildBookmarkRow(item.title, item.url, {
     itemType: 'folder', itemId: item.id, folderId,
     onDelete: () => {
-      if (confirm('Remove?')) chrome.bookmarks.remove(item.id, handlers.onRefresh);
+      if (confirm('Delete this bookmark from Chrome? It does not go to Trash.')) chrome.bookmarks.remove(item.id, handlers.onRefresh);
     },
     onRename: (newTitle) => new Promise(resolve => {
       chrome.bookmarks.update(item.id, { title: newTitle }, () => {
@@ -342,9 +342,10 @@ export function buildBookmarkRow(title, url, opts) {
   link.appendChild(faviconImg);
   link.appendChild(titleSpan);
 
+  const deleteLabel = opts.itemType === 'folder' ? 'Delete from Chrome' : 'Move to Trash';
   const actions = document.createElement('div');
   actions.className = 'item-actions';
-  actions.innerHTML = `${opts.onRename ? '<button class="item-action-btn rename" title="Rename">✎</button>' : ''}<button class="item-action-btn delete" title="Move to Trash">✖</button>`;
+  actions.innerHTML = `${opts.onRename ? '<button class="item-action-btn rename" title="Rename">✎</button>' : ''}<button class="item-action-btn delete" title="${deleteLabel}">✖</button>`;
   actions.querySelector('.delete').addEventListener('click', (e) => {
     e.preventDefault();
     opts.onDelete();
@@ -416,7 +417,7 @@ export function buildBookmarkRow(title, url, opts) {
 
   wrapper.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    _showBookmarkRowMenu(e, { title, url, opts, onRename: opts.onRename ? startRename : null });
+    _showBookmarkRowMenu(e, { url, opts, deleteLabel, onRename: opts.onRename ? startRename : null });
   });
 
   wrapper.addEventListener('dragstart', (e) => {
@@ -933,8 +934,8 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   del.innerHTML = _iconDelete + 'Delete Page';
   del.addEventListener('click', () => {
     _closeAnyOpenMenu();
-    if (confirm('Delete this page and all its bookmarks?')) {
-      DB.pages.delete(page.id).then(() => handlers.onRefresh());
+    if (confirm('Move this page and all its bookmarks to Trash?')) {
+      DB.pages.softDelete(page.id).then(() => handlers.onRefresh());
     }
   });
   menu.appendChild(del);
@@ -943,7 +944,7 @@ function _showPageTabMenu(e, page, boardId, handlers) {
   setTimeout(() => document.addEventListener('click', _closeAnyOpenMenu, { once: true }), 0);
 }
 
-function _showBookmarkRowMenu(e, { title, url, opts, onRename }) {
+function _showBookmarkRowMenu(e, { url, opts, deleteLabel, onRename }) {
   _closeAnyOpenMenu();
   const menu = document.createElement('div');
   menu.className = 'context-menu';
@@ -980,7 +981,7 @@ function _showBookmarkRowMenu(e, { title, url, opts, onRename }) {
 
   const delBtn = document.createElement('button');
   delBtn.className = 'danger';
-  delBtn.innerHTML = _iconDelete + ' Move to Trash';
+  delBtn.innerHTML = _iconDelete + ' ' + deleteLabel;
   delBtn.addEventListener('click', () => {
     _closeAnyOpenMenu();
     opts.onDelete();

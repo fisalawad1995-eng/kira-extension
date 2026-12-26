@@ -199,9 +199,69 @@ async function _idbGetByIndex(db, store, indexName, value) {
 }
 
 // ─────────────────────────────────────────────
+// Recovery — restored items whose page or board is gone still need a home
+// ─────────────────────────────────────────────
+async function _isLivePage(pageId) {
+  const page = await DB.pages.get(pageId);
+  return !!page && !page.trashed_at && _isLiveBoard(page.board_id);
+}
+
+async function _isLiveBoard(boardId) {
+  const board = await DB.boards.get(boardId);
+  return !!board && !board.trashed_at;
+}
+
+async function _recoveredBoardId() {
+  const boards = await DB.boards.getAll();
+  return (boards.find(b => b.title === 'Recovered') || await DB.boards.create('Recovered')).id;
+}
+
+async function _recoveredPageId() {
+  const boardId = await _recoveredBoardId();
+  const [page] = await DB.pages.getForBoard(boardId);
+  return (page || await DB.pages.create(boardId, 'General')).id;
+}
+
+// ─────────────────────────────────────────────
+// Backup — the fields the app cannot start without
+// ─────────────────────────────────────────────
+const BACKUP_FIELDS = {
+  boards: ['id', 'title'],
+  pages: ['id', 'board_id', 'title'],
+  bookmarks: ['id', 'page_id', 'url', 'title'],
+  settings: ['key']
+};
+
+function _isValidRow(row, fields) {
+  return !!row && fields.every(f => typeof row[f] === 'string') && (row.tags === undefined || Array.isArray(row.tags));
+}
+
+// ─────────────────────────────────────────────
 // Public API namespace
 // ─────────────────────────────────────────────
 export const DB = {
+  // Every row of every store, Trash included
+  async dump() {
+    const data = {};
+    for (const store of Object.keys(BACKUP_FIELDS)) data[store] = await _idbGetAll(_db, store);
+    return data;
+  },
+
+  // Merge a dump back by id, in one transaction: all of it or nothing
+  async load(data) {
+    const stores = Object.entries(BACKUP_FIELDS);
+    if (!stores.every(([store, fields]) => Array.isArray(data[store]) && data[store].every(row => _isValidRow(row, fields)))) {
+      throw new Error('This is not a complete Board Tab backup.');
+    }
+    const db = await _ensureDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(Object.keys(BACKUP_FIELDS), 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      for (const [store] of stores) data[store].forEach(row => tx.objectStore(store).put(row));
+    });
+  },
+
   // ── Boards ──────────────────────────────────
   boards: {
     getAll: () => _idbGetAll(_db, 'boards').then(r => r.filter(b => !b.trashed_at).sort((a, b) => a.order - b.order)),
@@ -248,10 +308,24 @@ export const DB = {
   // ── Pages ────────────────────────────────────
   pages: {
     getAll: () => _idbGetAll(_db, 'pages'),
+    getTrashed: () => _idbGetAll(_db, 'pages').then(r => r.filter(p => !!p.trashed_at)),
     getForBoard: (boardId) =>
-      _idbGetByIndex(_db, 'pages', 'board_id', boardId).then(r => r.sort((a, b) => a.order - b.order)),
+      _idbGetByIndex(_db, 'pages', 'board_id', boardId).then(r =>
+        r.filter(p => !p.trashed_at).sort((a, b) => a.order - b.order)
+      ),
     get: (id) => _idbRead(_db, 'pages', id),
     save: (page) => _idbWrite(_db, 'pages', page),
+    async softDelete(id) {
+      const page = await DB.pages.get(id);
+      if (page) { page.trashed_at = Date.now(); await DB.pages.save(page); }
+    },
+    async restore(id) {
+      const page = await DB.pages.get(id);
+      if (!page) return;
+      page.trashed_at = null;
+      if (!await _isLiveBoard(page.board_id)) page.board_id = await _recoveredBoardId();
+      await DB.pages.save(page);
+    },
     delete: async (id) => {
       // cascade delete bookmarks on this page
       const bks = await DB.bookmarks.getForPage(id);
@@ -312,7 +386,19 @@ export const DB = {
     },
     async restore(id) {
       const bk = await DB.bookmarks.get(id);
-      if (bk) { bk.trashed_at = null; bk.updated_at = Date.now(); await DB.bookmarks.save(bk); }
+      if (!bk) return;
+      bk.trashed_at = null;
+      bk.updated_at = Date.now();
+      if (!await _isLivePage(bk.page_id)) bk.page_id = await _recoveredPageId();
+      await DB.bookmarks.save(bk);
+    },
+    // Older versions could restore a bookmark onto a page that no longer exists
+    async rescueLost() {
+      const pageIds = new Set((await DB.pages.getAll()).map(p => p.id));
+      const lost = (await DB.bookmarks.getAll()).filter(b => !b.trashed_at && !pageIds.has(b.page_id));
+      if (!lost.length) return;
+      const pageId = await _recoveredPageId();
+      for (const bk of lost) await DB.bookmarks.save({ ...bk, page_id: pageId });
     },
     hardDelete: (id) => _idbDelete(_db, 'bookmarks', id),
     async purgeExpired() {

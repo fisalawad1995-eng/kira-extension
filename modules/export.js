@@ -56,6 +56,19 @@ export async function exportPage(pageId) {
   _downloadJson(payload, `BoardTab_${_slug(page.title)}_${_dateStamp()}.json`);
 }
 
+/**
+ * Back up every board, page, bookmark and setting (Trash included) as one download.
+ * Chrome's own bookmarks are not in the file. DB.load() reads it back.
+ */
+export async function exportAll() {
+  _downloadJson({
+    _boardtab_export_version: EXPORT_VERSION,
+    type: 'backup',
+    exported_at: new Date().toISOString(),
+    ...await DB.dump()
+  }, `BoardTab_backup_${_dateStamp()}.json`);
+}
+
 // ─────────────────────────────────────────────
 // Import from JSON
 // ─────────────────────────────────────────────

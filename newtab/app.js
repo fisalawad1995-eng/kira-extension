@@ -17,14 +17,14 @@ import {
 } from '../modules/theme.js';
 import {
   initBlur, toggleBlur, isBlurEnabled,
-  getTrashItems, getTrashedBoards, softDeleteBoard,
+  getTrashItems, getTrashedBoards, getTrashedPages, softDeleteBoard,
   restoreBoardFromTrash, permanentlyDeleteBoard,
   restoreFromTrash, permanentlyDelete,
   purgeExpiredTrash
 } from '../modules/privacy.js';
 import { initQuickSaveListener } from '../modules/quick-save.js';
 import { importFromChromeBookmarks, importFromHtmlFile } from '../modules/import.js';
-import { importFromJson } from '../modules/export.js';
+import { importFromJson, exportAll } from '../modules/export.js';
 import {
   initAmbientClock, initWeatherWidget, initScratchpadWidget, initSessionStash,
   initSpotlightAndShortcuts, initCanvasPan
@@ -118,6 +118,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
 
   initQuickSaveListener();
   await purgeExpiredTrash();
+  await DB.bookmarks.rescueLost();
 
   const savedLayout = (await DB.settings.get('layout_mode')) || 'canvas';
   setLayoutMode(savedLayout);
@@ -263,7 +264,7 @@ async function renderAll() {
       onAdd: () => openAddLinkModal({ type: 'folder', folderId: folder.id }),
       onOpenAll: (inNewWindow) => _openAllInItems(items, inNewWindow),
       onRename: () => _renameFolder(folder.id, folder.title),
-      onDelete: () => _deleteFolder(folder.id, folder.title),
+      onDelete: () => _hideFolder(folder.id, folder.title),
       onRefresh: renderAll,
       onReorder: renderAll,
       onRenamed: _refreshSearchIndex,
@@ -473,24 +474,11 @@ async function _deleteBoard(boardId) {
   renderAll();
 }
 
-function _deleteFolder(folderId, title) {
-  if (!confirm(`Delete folder "${title}" and all its bookmarks?`)) return;
-  chrome.bookmarks.removeTree(folderId, async () => {
-    if (chrome.runtime.lastError) {
-      // If Chrome system root folder that cannot be removed via API, hide it
-      const hidden = (await DB.settings.get('hidden_folders')) || [];
-      if (!hidden.includes(folderId)) {
-        hidden.push(folderId);
-        await DB.settings.set('hidden_folders', hidden);
-      }
-      chrome.bookmarks.getChildren(folderId, (children) => {
-        if (children) children.forEach(c => chrome.bookmarks.removeTree(c.id));
-        renderAll();
-      });
-    } else {
-      renderAll();
-    }
-  });
+async function _hideFolder(folderId, title) {
+  if (!confirm(`Hide "${title}"? Your Chrome bookmarks stay safe. To show it again: Settings › Restore Hidden Folders.`)) return;
+  const hidden = (await DB.settings.get('hidden_folders')) || [];
+  await DB.settings.set('hidden_folders', [...hidden, folderId]);
+  renderAll();
 }
 
 function _openAllInItems(items, inNewWindow = false) {
@@ -865,40 +853,19 @@ btnTrashClose.addEventListener('click', () => trashPanel.classList.add('hidden')
 
 async function renderTrashPanel() {
   trashItemsList.innerHTML = '';
-  const [trashedBoards, items] = await Promise.all([
+  const [trashedBoards, trashedPages, items] = await Promise.all([
     getTrashedBoards(),
+    getTrashedPages(),
     getTrashItems()
   ]);
 
-  if (!trashedBoards.length && !items.length) {
+  if (!trashedBoards.length && !trashedPages.length && !items.length) {
     trashItemsList.innerHTML = '<div class="trash-empty">Trash is empty</div>';
     return;
   }
 
-  // Section 1: Trashed Boards
-  if (trashedBoards.length) {
-    const boardHeader = document.createElement('div');
-    boardHeader.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-secondary);margin:8px 0 6px;padding-left:4px;letter-spacing:0.05em;';
-    boardHeader.textContent = 'TRASHED BOARDS';
-    trashItemsList.appendChild(boardHeader);
-
-    trashedBoards.forEach(b => {
-      const el = document.createElement('div');
-      el.className = 'trash-item';
-      el.innerHTML = `
-        <div style="font-size:16px;margin-right:4px;">📋</div>
-        <div class="trash-item-info">
-          <div class="trash-item-title">${_esc(b.title)}</div>
-          <div class="trash-item-url" style="color:var(--color-accent);">Board</div>
-        </div>
-        <div class="trash-item-actions">
-          <button class="btn-trash-restore-board btn-trash-restore" data-id="${b.id}">Restore</button>
-          <button class="btn-trash-delete-board btn-trash-delete" data-id="${b.id}">Delete</button>
-        </div>
-      `;
-      trashItemsList.appendChild(el);
-    });
-  }
+  _renderTrashGroup('BOARD', '📋', trashedBoards, restoreBoardFromTrash, permanentlyDeleteBoard);
+  _renderTrashGroup('PAGE', '📄', trashedPages, DB.pages.restore, DB.pages.delete);
 
   // Section 2: Trashed Bookmarks
   if (items.length) {
@@ -920,8 +887,8 @@ async function renderTrashPanel() {
       const actions = document.createElement('div');
       actions.className = 'trash-item-actions';
       actions.innerHTML = `
-        <button class="btn-trash-restore-bk btn-trash-restore" data-id="${bk.id}">Restore</button>
-        <button class="btn-trash-delete-bk btn-trash-delete" data-id="${bk.id}">Delete</button>
+        <button class="btn-trash-restore-bk btn-trash-restore" data-id="${_esc(bk.id)}">Restore</button>
+        <button class="btn-trash-delete-bk btn-trash-delete" data-id="${_esc(bk.id)}">Delete</button>
       `;
 
       el.appendChild(img);
@@ -930,27 +897,6 @@ async function renderTrashPanel() {
       trashItemsList.appendChild(el);
     });
   }
-
-  // Wire board trash buttons
-  trashItemsList.querySelectorAll('.btn-trash-restore-board').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await restoreBoardFromTrash(btn.dataset.id);
-      await renderTrashPanel();
-      renderAll();
-    });
-  });
-
-  trashItemsList.querySelectorAll('.btn-trash-delete-board').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (confirm('Permanently delete this board and all its pages?')) {
-        await permanentlyDeleteBoard(btn.dataset.id);
-        await renderTrashPanel();
-        renderAll();
-      }
-    });
-  });
 
   // Wire bookmark trash buttons
   trashItemsList.querySelectorAll('.btn-trash-restore-bk').forEach(btn => {
@@ -970,6 +916,39 @@ async function renderTrashPanel() {
         await renderTrashPanel();
       }
     });
+  });
+}
+
+function _renderTrashGroup(kind, icon, items, restore, remove) {
+  if (!items.length) return;
+  const header = document.createElement('div');
+  header.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-secondary);margin:8px 0 6px;padding-left:4px;letter-spacing:0.05em;';
+  header.textContent = `TRASHED ${kind}S`;
+  trashItemsList.appendChild(header);
+
+  items.forEach(item => {
+    const el = document.createElement('div');
+    el.className = 'trash-item';
+    el.innerHTML = `
+      <div style="font-size:16px;margin-right:4px;">${icon}</div>
+      <div class="trash-item-info"><div class="trash-item-title">${_esc(item.title)}</div></div>
+      <div class="trash-item-actions">
+        <button class="btn-trash-restore">Restore</button>
+        <button class="btn-trash-delete">Delete</button>
+      </div>
+    `;
+    const act = async (e, fn) => {
+      e.stopPropagation();
+      await fn(item.id);
+      await renderTrashPanel();
+      renderAll();
+    };
+    el.querySelector('.btn-trash-restore').addEventListener('click', (e) => act(e, restore));
+    el.querySelector('.btn-trash-delete').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (confirm(`Permanently delete this ${kind.toLowerCase()} and all its bookmarks?`)) act(e, remove);
+    });
+    trashItemsList.appendChild(el);
   });
 }
 
@@ -1042,15 +1021,25 @@ importJsonInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    const text = await file.text();
-    const result = await importFromJson(text);
+    const data = JSON.parse(await file.text());
+    if (data?.type === 'backup') {
+      if (!confirm('Restore this backup? Boards, links, scratchpad and settings in the file replace the current versions. Anything you added since stays.')) return;
+      await DB.load(data);
+      location.reload();
+      return;
+    }
+    const result = await importFromJson(data);
     alert(`Imported successfully!\nPages: ${result.pagesImported}\nBookmarks: ${result.bookmarksImported}\nSkipped: ${result.duplicatesSkipped}`);
     renderAll();
   } catch (err) {
     alert('Import failed: ' + err.message);
+  } finally {
+    importJsonInput.value = '';
   }
-  importJsonInput.value = '';
 });
+
+document.getElementById('btn-backup').addEventListener('click', exportAll);
+document.getElementById('btn-restore-backup').addEventListener('click', () => importJsonInput.click());
 
 // ─────────────────────────────────────────────
 // SETTINGS SIDEBAR
@@ -1127,12 +1116,12 @@ async function renderWallpaperGallery() {
     const card = document.createElement('div');
     card.className = 'wallpaper-card';
     card.innerHTML = `
-      <div class="wallpaper-img-preview" style="background-image:url('${wp.dataUrl}')"></div>
+      <div class="wallpaper-img-preview" style="background-image:url('${_esc(wp.dataUrl)}')"></div>
       <div class="wallpaper-info">
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_esc(wp.name)}</div>
         <div class="wallpaper-actions">
-          <button class="btn-use-wp" data-id="${wp.id}" title="Use Wallpaper" style="flex:1;width:auto;font-size:12px;padding:4px 8px;">Use</button>
-          <button class="btn-del-wp" data-id="${wp.id}" title="Delete Wallpaper">🗑</button>
+          <button class="btn-use-wp" title="Use Wallpaper" style="flex:1;width:auto;font-size:12px;padding:4px 8px;">Use</button>
+          <button class="btn-del-wp" title="Delete Wallpaper">🗑</button>
         </div>
       </div>
     `;
