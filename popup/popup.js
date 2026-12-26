@@ -1,15 +1,18 @@
 import { init as initDB, DB } from '../db/indexeddb.js';
 import { parseTags } from '../modules/search.js';
+import { aiState, summarizePage, AI_LANGUAGES, AI_UNAVAILABLE, AI_DOWNLOAD } from '../modules/ai.js';
 
 // ─────────────────────────────────────────────
 // Quick Save popup
 // Features: smart board suggestion, inline board/page creation, editable title,
 // cross-board duplicate detection (open / move), note + tags, save & close tab,
-// stash scopes, keyboard flow, and Undo after saving.
+// AI page summary, stash scopes, keyboard flow, and Undo after saving.
 // ─────────────────────────────────────────────
 
 const NEW_OPT = '__new__';
 const UNDO_MS = 3500;
+const NOTE_MAX = 500;
+const SUMMARIZE_LABEL = '✨ Summarize this page';
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,6 +30,8 @@ const els = {
   detailsToggle: $('details-toggle'),
   detailsPane: $('details-pane'),
   noteInput: $('note-input'),
+  btnSummarize: $('btn-summarize'),
+  aiHint: $('ai-hint'),
   tagsInput: $('tags-input'),
   tagPreview: $('tag-preview'),
   dupeWarn: $('dupe-warning'),
@@ -55,6 +60,7 @@ const state = {
   lastBoardValue: null,
   lastPageValue: null,
   busy: false,
+  onSummarizeClick: summarize, // the one button turns into "Stop", then "Undo"
   undoFn: null,         // reverts the last action
   afterFn: null,        // runs when the popup finishes (e.g. close tabs)
   finishTimer: null
@@ -369,6 +375,63 @@ async function save() {
   );
 }
 
+function setSummarizeButton(label, onClick, hint = '') {
+  els.btnSummarize.textContent = label;
+  state.onSummarizeClick = onClick;
+  els.aiHint.textContent = hint;
+  els.aiHint.classList.toggle('hidden', !hint);
+}
+
+async function readPage() {
+  // shortcut: only the first 6,000 characters are read, send long pages in parts if summaries miss the point
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: state.tab.id },
+    func: () => {
+      const main = document.querySelector('main')?.innerText || '';
+      return (main.length > 200 ? main : document.body.innerText).slice(0, 6000);
+    }
+  });
+  return result.trim();
+}
+
+/** @param {boolean} [mayDownload] the person has been told that a download is needed */
+async function summarize(mayDownload = false) {
+  const canSave = !els.btnSave.disabled;
+  const run = new AbortController();
+  els.btnSave.disabled = true; // or the note would be saved without the summary
+  setSummarizeButton('Stop', () => run.abort(), 'Reading the page…');
+  const done = (hint) => setSummarizeButton(SUMMARIZE_LABEL, summarize, hint);
+
+  try {
+    const text = await readPage().catch(() => '');
+    if (!text) return done('Board Tab cannot read this page.');
+
+    const { languages } = await chrome.i18n.detectLanguage(text);
+    const language = languages[0]?.language.split('-')[0] || 'en';
+    if (!AI_LANGUAGES.includes(language)) {
+      return done("Chrome's AI does not know this page's language yet. It reads English, Spanish, Japanese, German and French.");
+    }
+
+    const ai = await aiState(language);
+    if (ai === 'unavailable') return done(AI_UNAVAILABLE);
+    if (ai !== 'available' && !mayDownload) {
+      return setSummarizeButton('Download and summarize', () => summarize(true), AI_DOWNLOAD);
+    }
+
+    const summary = await summarizePage({ title: els.title.value, text, language }, {
+      signal: run.signal,
+      progress: (message) => { els.aiHint.textContent = message; }
+    });
+    const before = els.noteInput.value;
+    els.noteInput.value = [before.trim(), summary].filter(Boolean).join('\n').slice(0, NOTE_MAX);
+    setSummarizeButton('↶ Undo summary', () => { els.noteInput.value = before; done(); }, 'Written by AI, so check it before you save.');
+  } catch (err) {
+    done(run.signal.aborted ? '' : `The summary did not work: ${err.message}`);
+  } finally {
+    els.btnSave.disabled = !canSave;
+  }
+}
+
 async function moveDupeHere() {
   const pageId = els.pageSelect.value;
   const boardId = els.boardSelect.value;
@@ -552,6 +615,9 @@ function onKeyDown(e) {
       els.detailsToggle.classList.toggle('open', open);
       if (open) els.noteInput.focus();
     });
+
+    setSummarizeButton(SUMMARIZE_LABEL, summarize);
+    els.btnSummarize.addEventListener('click', () => state.onSummarizeClick());
 
     els.tagsInput.addEventListener('input', () => {
       els.tagPreview.innerHTML = '';

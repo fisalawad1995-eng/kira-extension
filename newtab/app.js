@@ -5,7 +5,7 @@ import { init as initDB, DB, onExternalChange } from '../db/indexeddb.js';
 import { buildSearchIndex, search, parseTags } from '../modules/search.js';
 import { initSelection, clearSelection, pruneSelection } from '../modules/selection.js';
 import { closeReview } from '../modules/review.js';
-import { findDuplicates, findDeadLinks, sortBoard } from '../modules/tools.js';
+import { findDuplicates, findDeadLinks, sortBoard, sortWithAi } from '../modules/tools.js';
 import {
   buildBoardColumn, buildFolderColumn,
   loadBoardPositions, setMaxZIndex, layoutMode, setLayoutMode, loadColumnOrder, getFaviconUrl, createFaviconImg,
@@ -208,6 +208,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
     onFindDuplicates: findDuplicates,
     onFindDeadLinks: findDeadLinks,
     onSortBoard: sortBoard,
+    onSortWithAi: sortWithAi,
     onBackup: exportAll,
     onEscapeAll: () => {
       closeReview();

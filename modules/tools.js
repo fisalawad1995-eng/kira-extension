@@ -1,8 +1,9 @@
 // Board Tab — Tools (Ctrl+K)
-// Duplicate links, dead links, sorting. They work on custom boards; Chrome folder boards are left alone.
+// Duplicate links, dead links, sorting (by name, date or AI). They work on custom boards; Chrome folder boards are left alone.
 
 import { DB } from '../db/indexeddb.js';
 import { openReview } from './review.js';
+import { aiState, suggestBoards, AI_UNAVAILABLE, AI_DOWNLOAD } from './ai.js';
 
 const ALL_SITES = { origins: ['*://*/*'] };
 const CHECKS_AT_ONCE = 8;
@@ -118,4 +119,58 @@ export async function sortBoard(boardId, boardTitle, by) {
     await DB.bookmarks.updateMany(sorted.map(b => b.id), (bk, i) => { bk.order = i; });
   }
   _refresh();
+}
+
+export async function sortWithAi(boardId, boardTitle) {
+  const title = `Sort "${boardTitle}" with AI`;
+  const state = await aiState();
+  if (state === 'unavailable') return openReview({ title, hint: AI_UNAVAILABLE });
+
+  let links = [];
+  const targets = [];
+  for (const board of await DB.boards.getAll()) {
+    const pages = await DB.pages.getForBoard(board.id);
+    const bookmarks = (await Promise.all(pages.map(p => DB.bookmarks.getForPage(p.id)))).flat();
+    if (board.id === boardId) links = bookmarks.filter(b => URL.canParse(b.url));
+    else if (pages.length) targets.push({ title: board.title, page: pages[0], examples: bookmarks.slice(0, 5).map(b => b.title) });
+  }
+  if (!links.length) return openReview({ title, hint: 'There are no links on this board.' });
+  if (!targets.length) return openReview({ title, hint: 'Make at least one more board first, so there is somewhere to move links to.' });
+
+  openReview({
+    title,
+    hint: `Chrome's own AI will read the ${links.length} link titles on this computer and suggest a better board for each. Nothing is sent out, and nothing moves until you agree.${state === 'available' ? '' : ` ${AI_DOWNLOAD}`}`,
+    applyLabel: 'Suggest Boards',
+    onApply: async (_, run) => {
+      const picks = await suggestBoards(links, targets, run);
+      const items = links
+        .map((bk, i) => ({ bk, target: targets[picks[i]] }))
+        .filter(({ target }) => target)
+        .map(({ bk, target }) => ({
+          id: bk.id, url: bk.url, title: bk.title, checked: true, toPage: target.page.id,
+          before: { page_id: bk.page_id, order: bk.order },
+          detail: `Move to ${target.title} › ${target.page.title} · ${bk.url}`
+        }));
+      if (!items.length) return { title, hint: 'The AI found no better board for these links.' };
+      return { title, items, hint: 'The AI can be wrong. Untick anything that should stay.', applyLabel: 'Move Ticked Links', onApply: (ticked) => _moveLinks(title, ticked) };
+    }
+  });
+}
+
+async function _moveLinks(title, items) {
+  for (const pageId of new Set(items.map(i => i.toPage))) {
+    await DB.bookmarks.moveMany(items.filter(i => i.toPage === pageId).map(i => i.id), pageId);
+  }
+  _refresh();
+  return {
+    title,
+    hint: `Done. ${items.length} moved.`,
+    closeLabel: 'Close',
+    applyLabel: 'Undo',
+    onApply: async () => {
+      const before = new Map(items.map(i => [i.id, i.before]));
+      await DB.bookmarks.updateMany([...before.keys()], bk => Object.assign(bk, before.get(bk.id)));
+      _refresh();
+    }
+  };
 }

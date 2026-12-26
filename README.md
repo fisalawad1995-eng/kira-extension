@@ -18,6 +18,10 @@ Your new tab as a visual bookmark workspace. This guide covers every feature.
 - **Notes and tags on boards**: links show their note and `#tags`, and search finds both. Right-click a link › *Edit note & tags*.
 - **Select many links**: hover a link and tick its box, then click more links (`Shift+Click` for a range). Open, move, tag or delete them together. `Esc` cancels.
 - **New `Ctrl+K` commands**: *Find Duplicate Links*, *Find Dead Links*, *Backup Now*, and *Sort "board" by name / newest*. *Find Dead Links* asks for permission to visit your links and gives it back when it is done.
+- **AI skills**, using the model built into Chrome. It runs on your computer: no key, no cost, and nothing is sent out.
+  - *Sort "board" with AI* (`Ctrl+K`, then type `>sort`) suggests a better board for each link. You check the list first, nothing moves until you agree, and you can undo it.
+  - *Summarize this page* (save popup › *Add note & tags*) writes a short summary into the note. You can undo it.
+  - Needs desktop Chrome, 22 GB of free disk space, and 16 GB of memory or a graphics card with more than 4 GB. Chrome downloads the model the first time. Summaries work for pages in English, Spanish, Japanese, German and French.
 - **Daily fixes**: boards stay on the page you opened, popup saves appear right away, new boards open in free space, and Chrome import includes links that are not in a folder.
 
 Notes, tags, selecting and the `Ctrl+K` clean-up commands work on boards you made. Chrome folder boards show Chrome's own bookmarks, which cannot store notes.
@@ -36,7 +40,7 @@ The extension popup has been redesigned into an intelligent bookmarking and sess
 │ Save to Board: [ Work ▾ ]       ✨ Suggested for this site  │
 │ Page:          [ General ▾ ]                               │
 │                                                            │
-│ › Add note & tags                                          │
+│ › Add note & tags   (with ✨ Summarize this page)           │
 │ ⚠ Already saved in Work › General    [Open] [Move here]   │
 │                                                            │
 │ [x] Close this tab after saving                            │

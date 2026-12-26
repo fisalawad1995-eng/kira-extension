@@ -9,7 +9,9 @@
     "unlimitedStorage",
     "favicon",
     "tabs",
-    "contextMenus"
+    "contextMenus",
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "*://suggestqueries.google.com/*",

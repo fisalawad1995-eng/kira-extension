@@ -743,13 +743,22 @@ export function initSpotlightAndShortcuts(actions) {
   // Per-board commands: only listed after ">", so they do not crowd normal results
   const getBoardCommands = () => getBoardEntries()
     .filter(b => b.colEl.dataset.boardId)
-    .flatMap(b => ['name', 'newest'].map(by => ({
-      type: 'command',
-      icon: '↕️',
-      title: `Sort "${b.title}" by ${by}`,
-      subtitle: 'Reorder the links on every page of this board',
-      run: () => actions.onSortBoard(b.colEl.dataset.boardId, b.title, by)
-    })));
+    .flatMap(b => [
+      ...['name', 'newest'].map(by => ({
+        type: 'command',
+        icon: '↕️',
+        title: `Sort "${b.title}" by ${by}`,
+        subtitle: 'Reorder the links on every page of this board',
+        run: () => actions.onSortBoard(b.colEl.dataset.boardId, b.title, by)
+      })),
+      {
+        type: 'command',
+        icon: '🤖',
+        title: `Sort "${b.title}" with AI`,
+        subtitle: 'Suggest a better board for each link, on this computer',
+        run: () => actions.onSortWithAi(b.colEl.dataset.boardId, b.title)
+      }
+    ]);
 
   const getBoardEntries = () => {
     const cols = [...document.querySelectorAll('.board-column')];

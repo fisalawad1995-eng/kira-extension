@@ -7,10 +7,10 @@ let _running = null; // AbortController of the work in progress
 /**
  * Show one step of a tool.
  * onApply(tickedItems, { signal, progress }) may return the next step to show; without one the window closes.
- * @param {{ title: string, hint: string, applyLabel?: string, onApply?: Function,
+ * @param {{ title: string, hint: string, applyLabel?: string, onApply?: Function, closeLabel?: string,
  *           items?: { title: string, detail: string, url: string, checked?: boolean }[] }} step
  */
-export function openReview({ title, hint, items = [], applyLabel, onApply }) {
+export function openReview({ title, hint, items = [], applyLabel, onApply, closeLabel = onApply ? 'Cancel' : 'Close' }) {
   closeReview();
   _el('review-title').textContent = title;
   _el('review-hint').textContent = hint;
@@ -23,7 +23,7 @@ export function openReview({ title, hint, items = [], applyLabel, onApply }) {
   applyBtn.textContent = applyLabel || '';
   applyBtn.classList.toggle('hidden', !onApply);
   allBtn.classList.toggle('hidden', !items.length);
-  _el('btn-review-close').textContent = onApply ? 'Cancel' : 'Close';
+  _el('btn-review-close').textContent = closeLabel;
 
   const update = () => {
     applyBtn.disabled = boxes.length > 0 && !boxes.some(b => b.checked);

@@ -508,3 +508,185 @@ describe('4. Ctrl+K tools', { concurrency: 4 }, () => {
     assert.match(download.suggestedFilename(), /^BoardTab_backup_/);
   });
 });
+
+// Stands in for Chrome's on-device model: answers come from window.aiAnswer(promptText)
+const stubAi = (ctx, state = 'available') => ctx.addInitScript((state) => {
+  const log = window.aiLog = { created: [], prompts: [], destroyed: 0 };
+  window.LanguageModel = class {
+    static async availability() { return state; }
+    static async create(options) {
+      log.created.push(JSON.parse(JSON.stringify(options)));
+      const monitor = new EventTarget();
+      options.monitor?.(monitor);
+      monitor.dispatchEvent(new ProgressEvent('downloadprogress', { loaded: 0.42, total: 1 }));
+      if (window.aiCreate) await window.aiCreate();
+      return new LanguageModel();
+    }
+    async clone() { return new LanguageModel(); }
+    destroy() { log.destroyed++; }
+    async prompt(text, options = {}) {
+      log.prompts.push({ text, constraint: options.responseConstraint });
+      return new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(options.signal.reason));
+        Promise.resolve().then(() => window.aiAnswer(text)).then(resolve, reject);
+      });
+    }
+  };
+}, state);
+
+const messy = async (DB) => {
+  const make = async (title, links) => {
+    const b = await DB.boards.create(title);
+    const p = await DB.pages.create(b.id, 'General');
+    await DB.bookmarks.createMany(p.id, links.map(t => ({ url: `https://${t.toLowerCase()}.example/x?secret=1`, title: t })));
+    return p.id;
+  };
+  return { inbox: await make('Inbox', ['Soup', 'Python', 'Strange', 'Mystery', 'Broken']), code: await make('Code', ['GitHub']), food: await make('Food', ['Recipes']) };
+};
+const inPage = (DB, id) => DB.bookmarks.getForPage(id).then(r => r.map(b => b.title));
+
+describe('5. built-in AI', { concurrency: 4 }, () => {
+  test('sort: suggests boards, moves only what is ticked, and can undo', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    const ids = await db(messy);
+    await stubAi(ctx);
+    await reload();
+    await page.evaluate(() => {
+      window.aiAnswer = (text) => {
+        if (text.includes('Broken')) throw new Error('model hiccup');
+        return { Soup: '2', Python: '1', Strange: '0', Mystery: '99' }[Object.keys({ Soup: 1, Python: 1, Strange: 1, Mystery: 1 }).find(k => text.includes(k))];
+      };
+    });
+    await command(page, 'sort inbox ai');
+    assert.equal(await page.evaluate(() => window.aiLog.created.length), 0);
+    await page.click('#btn-review-apply');
+    await page.locator('#review-list .stash-tab-row').first().waitFor();
+    const rows = await page.locator('#review-list .stash-tab-row').allInnerTexts();
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /Soup[\s\S]*Food › General/);
+    assert.match(rows[1], /Python[\s\S]*Code › General/);
+    assert.deepEqual(await db(inPage, ids.food), ['Recipes']); // nothing moves before the person agrees
+
+    const log = await page.evaluate(() => window.aiLog);
+    assert.match(log.created[0].initialPrompts[0].content, /1\. Code[\s\S]*GitHub[\s\S]*2\. Food[\s\S]*Recipes/);
+    assert.deepEqual(log.prompts[0].constraint, { type: 'integer', minimum: 0, maximum: 2 });
+    assert.ok(!JSON.stringify(log).includes('secret'));
+    assert.equal(log.destroyed, 6); // five questions and the session
+
+    await page.locator('#review-list input').nth(1).uncheck();
+    await page.click('#btn-review-apply');
+    await column(page, 'Food').getByText('Soup').waitFor();
+    assert.deepEqual(await db(inPage, ids.food), ['Recipes', 'Soup']);
+    assert.deepEqual(await db(inPage, ids.code), ['GitHub']);
+
+    await page.click('#btn-review-apply'); // Undo
+    await column(page, 'Inbox').getByText('Soup').waitFor();
+    assert.deepEqual(await db(inPage, ids.inbox), ['Soup', 'Python', 'Strange', 'Mystery', 'Broken']);
+  });
+
+  test('sort: a computer that cannot run the AI gets a clear message', async (t) => {
+    const { ctx, page, db, reload } = await open(t);
+    await db(messy);
+    await stubAi(ctx, 'unavailable');
+    await reload();
+    await command(page, 'sort inbox ai');
+    await page.getByText(/built-in AI can't run/).waitFor();
+    assert.ok(await page.locator('#btn-review-apply').isHidden());
+  });
+
+  test('sort: says so before downloading the model, and closing stops everything', async (t) => {
+    const { ctx, page, db, reload, errors } = await open(t);
+    const ids = await db(messy);
+    await stubAi(ctx, 'downloadable');
+    await reload();
+    await page.evaluate(() => {
+      window.aiCreate = () => new Promise(r => { window.finishDownload = r; });
+      window.aiAnswer = () => new Promise(() => {});
+    });
+    await command(page, 'sort inbox ai');
+    await page.locator('#review-hint', { hasText: /download/i }).waitFor();
+    assert.equal(await page.evaluate(() => window.aiLog.created.length), 0);
+    await page.click('#btn-review-apply');
+    await page.locator('#review-hint', { hasText: '42%' }).waitFor();
+    await page.evaluate(() => window.finishDownload());
+    await page.waitForFunction(() => window.aiLog.prompts.length === 1);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.aiLog.destroyed === 2);
+    assert.ok(await page.locator('#review-modal').isHidden());
+    assert.equal(await page.evaluate(() => window.aiLog.prompts.length), 1);
+    assert.equal((await db(inPage, ids.inbox)).length, 5);
+    assert.deepEqual(errors, []);
+  });
+
+  const ENGLISH = `<nav>Menu</nav><main><h1>Bread</h1><p>${'This page explains how to bake good bread at home with flour, water and salt. '.repeat(8)}</p></main>`;
+  const ARABIC = `<main><p>${'هذه الصفحة تشرح كيفية خبز الخبز الجيد في المنزل باستخدام الدقيق والماء والملح. '.repeat(8)}</p></main>`;
+
+  // The save popup for a real page. Tests cannot click the toolbar button, so the site is allowed in the manifest instead.
+  const popupFor = async (t, html, state) => {
+    const site = await localSite(t, { '/page': [200, html] });
+    const { ctx, base, db } = await open(t, { ext: extensionWith(t, { host_permissions: ['http://localhost/*'] }) });
+    const boards = await db(seed);
+    await stubAi(ctx, state);
+    const tab = await ctx.newPage();
+    await tab.goto(`${site}/page`);
+    const popup = await ctx.newPage();
+    await popup.goto(`${base}/popup/quick-save-picker.html`);
+    const tabId = await popup.evaluate(site => chrome.tabs.query({ url: `${site}/*` }).then(([t]) => t.id), 'http://localhost');
+    await popup.goto(`${base}/popup/quick-save-picker.html?title=Bread&url=${encodeURIComponent(`${site}/page`)}&tabId=${tabId}`);
+    await popup.locator('#board-select option', { hasText: 'Work' }).waitFor({ state: 'attached' });
+    await popup.waitForTimeout(200);
+    await popup.evaluate(() => { window.aiAnswer = () => '  How to bake bread at home.  '; });
+    await popup.click('#details-toggle');
+    return { popup, tab, db, boards };
+  };
+
+  test('summarize: writes into the note, can be undone, and is saved', async (t) => {
+    const { popup, db, boards } = await popupFor(t, ENGLISH);
+    await popup.fill('#note-input', 'My own words');
+    await popup.click('#btn-summarize');
+    await popup.waitForFunction(() => document.getElementById('note-input').value.includes('How to bake'));
+    assert.equal(await popup.inputValue('#note-input'), 'My own words\nHow to bake bread at home.');
+    const log = await popup.evaluate(() => window.aiLog);
+    assert.match(log.prompts[0].text, /bake good bread/);
+    assert.ok(!log.prompts[0].text.includes('Menu'));
+    assert.equal(log.destroyed, 1);
+
+    await popup.click('#btn-summarize'); // now "Undo"
+    assert.equal(await popup.inputValue('#note-input'), 'My own words');
+    await popup.click('#btn-summarize');
+    await popup.waitForFunction(() => document.getElementById('note-input').value.includes('How to bake'));
+    await popup.click('#btn-save');
+    await popup.locator('#saved-msg').waitFor();
+    const saved = await db((DB, id) => DB.bookmarks.getForPage(id), boards.first);
+    assert.equal(saved.at(-1).description, 'My own words\nHow to bake bread at home.');
+  });
+
+  test('summarize: Stop leaves the note alone and Save works again', async (t) => {
+    const { popup } = await popupFor(t, ENGLISH);
+    await popup.evaluate(() => { window.aiAnswer = () => new Promise(() => {}); });
+    await popup.click('#btn-summarize');
+    await popup.waitForFunction(() => window.aiLog.prompts.length === 1);
+    assert.ok(await popup.locator('#btn-save').isDisabled());
+    await popup.click('#btn-summarize');
+    await popup.waitForFunction(() => window.aiLog.destroyed === 1);
+    await popup.waitForFunction(() => !document.getElementById('btn-save').disabled);
+    assert.equal(await popup.inputValue('#note-input'), '');
+  });
+
+  test('summarize: clear messages for a language it cannot read, a closed page, and a first download', async (t) => {
+    const arabic = await popupFor(t, ARABIC);
+    await arabic.popup.click('#btn-summarize');
+    await arabic.popup.locator('#ai-hint', { hasText: /language/ }).waitFor();
+    await arabic.tab.close();
+    await arabic.popup.click('#btn-summarize');
+    await arabic.popup.locator('#ai-hint', { hasText: /cannot read this page/ }).waitFor();
+    assert.equal(await arabic.popup.evaluate(() => window.aiLog.created.length), 0);
+
+    const { popup } = await popupFor(t, ENGLISH, 'downloadable');
+    await popup.click('#btn-summarize');
+    await popup.locator('#ai-hint', { hasText: /download/i }).waitFor();
+    assert.equal(await popup.evaluate(() => window.aiLog.created.length), 0);
+    await popup.click('#btn-summarize');
+    await popup.waitForFunction(() => document.getElementById('note-input').value === 'How to bake bread at home.');
+  });
+});
