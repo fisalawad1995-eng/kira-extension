@@ -443,6 +443,17 @@
       </div>
     </div>
 
+    <!-- Updates -->
+    <div class="settings-section">
+      <div class="section-header">UPDATES</div>
+      <div class="section-content">
+        <div class="settings-toggle-label" id="running-version"></div>
+        <div class="settings-toggle-desc">Board Tab asks GitHub once a day if there is a new version. It never installs one without you.</div>
+        <button class="btn-outline" id="btn-check-update"
+          style="width:100%;font-size:12px;margin-top:8px;padding:6px 12px;">Check for Updates</button>
+      </div>
+    </div>
+
     <!-- Wallpapers -->
     <div class="settings-section">
       <div class="section-header" id="wallpapers-accordion-header">
@@ -557,6 +568,17 @@
           <button id="btn-cancel-stash" class="btn-cancel-red"
             style="width:100%; justify-content:center;">Cancel</button>
         </div>
+      </div>
+    </div>
+
+    <!-- A new version is ready -->
+    <div id="update-box" class="guide hidden" role="status">
+      <h3></h3>
+      <p></p>
+      <div class="guide-buttons">
+        <span></span>
+        <button class="btn-outline">Later</button>
+        <button class="btn-purple">Update now</button>
       </div>
     </div>
 

@@ -10,6 +10,7 @@ let _db = null;
 // Tells other open Board Tab pages (and hears from the popup) that boards, pages, bookmarks or cards changed
 const _channel = new BroadcastChannel('boardtab');
 const SHARED_SETTINGS = ['cards', 'reminders'];
+const LOCAL_SETTINGS = ['link_opens', 'update', 'update_folder']; // of this computer only, not in a backup
 function _announce(store, key) {
   if (store !== 'settings' || SHARED_SETTINGS.includes(key)) _channel.postMessage(store);
 }
@@ -267,7 +268,7 @@ export const DB = {
   async dump() {
     const data = {};
     for (const store of Object.keys(BACKUP_FIELDS)) data[store] = await _idbGetAll(_db, store);
-    data.settings = data.settings.filter(s => s.key !== 'link_opens'); // which links are used stays on this computer
+    data.settings = data.settings.filter(s => !LOCAL_SETTINGS.includes(s.key));
     return data;
   },
 
@@ -277,6 +278,7 @@ export const DB = {
     if (!stores.every(([store, fields]) => Array.isArray(data[store]) && data[store].every(row => _isValidRow(row, fields)))) {
       throw new Error('This is not a complete Board Tab backup.');
     }
+    data.settings = data.settings.filter(s => !LOCAL_SETTINGS.includes(s.key));
     const cards = data.settings.find(s => s.key === 'cards');
     if (cards) {
       if (!Array.isArray(cards.value)) throw new Error('This is not a complete Board Tab backup.');

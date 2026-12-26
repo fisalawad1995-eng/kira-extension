@@ -1626,3 +1626,224 @@ describe('12. the guide', { concurrency: 4 }, () => {
     assert.equal(await page.locator('#guide:visible').count(), 1);
   });
 });
+
+describe('13. updates from GitHub', { concurrency: 4 }, () => {
+  const { createHash } = require('node:crypto');
+  const APP = ['manifest.json', 'background', 'db', 'icons', 'modules', 'newtab', 'popup', 'sidepanel'];
+
+  // A stand-in for GitHub with one release: the files of this app, changed by `edit`
+  const github = async (ctx, { tag = 'v99.1', version = '99.1', notes = 'Faster boards', edit = {}, status = 200 } = {}) => {
+    const files = new Map();
+    for (const name of APP) for (const entry of [name, ...(fs.statSync(path.join(EXT, name)).isDirectory() ? fs.readdirSync(path.join(EXT, name), { recursive: true }) : [])]) {
+      const file = entry === name ? name : `${name}/${entry}`;
+      if (fs.statSync(path.join(EXT, file)).isFile()) files.set(file, fs.readFileSync(path.join(EXT, file)));
+    }
+    files.set('manifest.json', Buffer.from(JSON.stringify({ ...JSON.parse(files.get('manifest.json')), version })));
+    files.set('tests/not-needed.js', Buffer.from('1'));
+    files.set('.github/x.yml', Buffer.from('1'));
+    for (const [file, text] of Object.entries(edit)) files.set(file, Buffer.from(text));
+    const hub = { looked: 0, downloaded: [], damage: new Set(), offline: new Set(), status };
+    const headers = { 'access-control-allow-origin': '*' };
+    await ctx.route('https://api.github.com/**', (r) => {
+      const url = r.request().url();
+      if (url.endsWith('/releases/latest')) {
+        hub.looked++;
+        return r.fulfill({ status: hub.status, headers, json: hub.status === 200 ? { tag_name: tag, body: notes } : {} });
+      }
+      assert.ok(url.endsWith(`/git/trees/${tag}?recursive=1`), url);
+      return r.fulfill({ headers, json: { tree: [{ path: 'modules', type: 'tree', sha: 'x' }, ...[...files].map(([file, data]) => ({
+        path: file, type: 'blob', sha: createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
+      }))] } });
+    });
+    await ctx.route('https://raw.githubusercontent.com/**', (r) => {
+      const file = r.request().url().split(`/${tag}/`)[1];
+      hub.downloaded.push(file);
+      if (hub.offline.has(file)) return r.abort();
+      return r.fulfill({ headers, body: hub.damage.has(file) ? 'half a fi' : files.get(file) });
+    });
+    return hub;
+  };
+
+  // A real folder of the disk as the picked one. Chrome's question "let it change files?" cannot be clicked here, so writing goes through Node.
+  const pickFolder = async (page, dir) => {
+    const writes = { fail: null };
+    const at = (parts) => path.join(dir, ...parts);
+    await page.exposeFunction('diskWrite', (parts, data) => {
+      if (writes.fail === parts.join('/')) { writes.fail = null; throw new Error('The file is locked'); }
+      fs.writeFileSync(at(parts), Buffer.from(data, 'base64'));
+    });
+    await page.exposeFunction('diskMake', (parts, isDir) => isDir ? fs.mkdirSync(at(parts), { recursive: true }) : fs.closeSync(fs.openSync(at(parts), 'a')));
+    await page.exposeFunction('diskRemove', (parts) => fs.rmSync(at(parts)));
+    await page.evaluate(() => {
+      const partsOf = async (handle) => window.picked.resolve(handle);
+      FileSystemHandle.prototype.requestPermission = async () => 'granted';
+      for (const name of ['getDirectoryHandle', 'getFileHandle']) {
+        const real = FileSystemDirectoryHandle.prototype[name];
+        FileSystemDirectoryHandle.prototype[name] = async function (child, { create } = {}) {
+          if (create) await diskMake([...await partsOf(this), child], name === 'getDirectoryHandle');
+          return real.call(this, child);
+        };
+      }
+      FileSystemDirectoryHandle.prototype.removeEntry = async function (child) { await diskRemove([...await partsOf(this), child]); };
+      FileSystemFileHandle.prototype.createWritable = async function () {
+        let data;
+        return {
+          write: async (part) => { data = new Uint8Array(await new Blob([part]).arrayBuffer()); },
+          close: async () => diskWrite(await partsOf(this), btoa(Array.from(data, b => String.fromCharCode(b)).join('')))
+        };
+      };
+      window.pickerOpened = 0;
+      window.showDirectoryPicker = async () => { window.pickerOpened++; return window.picked; };
+      window.addEventListener('dragover', (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+      window.addEventListener('drop', async (e) => {
+        e.preventDefault(); e.stopImmediatePropagation();
+        window.picked = await e.dataTransfer.items[0].getAsFileSystemHandle();
+      }, true);
+    });
+    const cdp = await page.context().newCDPSession(page);
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await cdp.send('Input.dispatchDragEvent', { type, x: 600, y: 700, data: { items: [], files: [dir], dragOperationsMask: 1 } });
+    }
+    await page.waitForFunction(() => window.picked);
+    return writes;
+  };
+
+  const box = (page) => page.locator('#update-box');
+  const hint = (page, text) => page.locator('#review-hint', { hasText: text }).waitFor();
+  const snapshot = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).filter(f => fs.statSync(path.join(dir, f)).isFile())
+    .map(f => [f, createHash('sha1').update(fs.readFileSync(path.join(dir, f))).digest('hex')]));
+
+  test('tells about a new version once a day, as plain text, and Later hides it', async (t) => {
+    const { ctx, page, db, reload, errors } = await open(t);
+    const hub = await github(ctx, { notes: '<img src=x onerror=alert(1)> Faster boards' });
+    await reload();
+    await box(page).getByText('Board Tab 99.1 is ready').waitFor();
+    await box(page).getByText('<img src=x onerror=alert(1)> Faster boards').waitFor();
+    await reload();
+    await box(page).waitFor();
+    assert.equal(hub.looked, 1);
+    await box(page).getByText('Later').click();
+    await page.waitForFunction(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('update')).then(u => u.later_until)); // saved in the background
+    await reload();
+    await page.waitForTimeout(400);
+    assert.ok(await box(page).isHidden());
+    await db(DB => DB.settings.update('update', u => ({ ...u, checked_at: u.checked_at - 86_400_001, later_until: u.later_until - 86_400_001 })));
+    await reload();
+    await box(page).waitFor();
+    assert.equal(hub.looked, 2);
+    const dump = await db(DB => DB.dump());
+    assert.ok(!JSON.stringify(dump).includes('Faster boards')); // belongs to this computer
+    dump.settings.push({ key: 'update_folder', value: {} }); // a changed backup file cannot bring its own
+    await db((DB, data) => DB.load(data), dump);
+    assert.equal(await db(DB => DB.settings.get('update_folder')), null);
+    assert.deepEqual(errors, []);
+  });
+
+  test('no box for the same, an older or a strange version, no release, or no internet; Settings gives an answer', async (t) => {
+    const { ctx, page, db, reload, errors } = await open(t);
+    const now = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'))).version;
+    const ask = async (answer) => {
+      await page.evaluate(() => document.getElementById('btn-check-update').click());
+      await page.locator('#toast', { hasText: answer }).waitFor();
+      assert.ok(await box(page).isHidden());
+    };
+    await ask('Could not');
+    for (const tag of [`v${now}`, 'v3.0.0', 'nightly', 'v99.1/../../../evil']) {
+      await github(ctx, { tag });
+      await ask(`${now} is the newest`);
+    }
+    const hub = await github(ctx, { status: 404 });
+    await ask(`${now} is the newest`);
+    hub.status = 403;
+    await ask('Could not');
+    await db(DB => DB.settings.set('update', null));
+    await reload();
+    await page.waitForTimeout(400);
+    assert.ok(await box(page).isHidden());
+    await github(ctx, { tag: '100.0.1' });
+    await page.click('#btn-open-settings');
+    await page.click('#btn-check-update');
+    await box(page).getByText('100.0.1').waitFor();
+    await box(page).getByText('Later').click(); // not covered by the settings
+    assert.deepEqual(errors, []);
+  });
+
+  test('installs with one click: checked files, restart, same boards', async (t) => {
+    const ext = extensionWith(t, {});
+    const { ctx, page, base, db } = await open(t, { ext });
+    const settings = await ctx.newPage();
+    await settings.goto('chrome://extensions');
+    await settings.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })); // as on every computer with "Load unpacked"
+    await db(seed);
+    const hub = await github(ctx, { edit: { 'newtab/new/file.txt': 'new', 'modules/undo.js': fs.readFileSync(path.join(EXT, 'modules/undo.js')) + '\n// changed' } });
+    await page.goto('chrome://newtab');
+    await box(page).waitFor();
+    const other = await ctx.newPage();
+    await other.goto('chrome://newtab');
+    await box(other).waitFor();
+    await pickFolder(page, ext);
+    await box(page).getByText('Update now').click();
+    await hint(page, 'folder');
+    await page.click('#btn-review-apply');
+    for (const tab of [page, other]) { // both come back as Board Tab
+      await tab.waitForFunction(() => globalThis.chrome?.runtime?.getManifest?.().version === '99.1', null, { timeout: 15000 });
+      await column(tab, 'Work').getByText('Alpha').waitFor();
+    }
+    await Promise.any([page, other].map(tab => tab.locator('#toast', { hasText: 'now version 99.1' }).waitFor())); // the first one back says it
+    assert.deepEqual(hub.downloaded.sort(), ['manifest.json', 'modules/undo.js', 'newtab/new/file.txt']);
+    assert.equal(fs.readFileSync(path.join(ext, 'newtab/new/file.txt'), 'utf8'), 'new');
+    assert.ok(!fs.existsSync(path.join(ext, 'tests')) && !fs.existsSync(path.join(ext, '.github')));
+    assert.deepEqual(fs.readdirSync(ext).filter(f => f.startsWith('update-check')), []);
+    assert.ok(page.url().startsWith(base));
+    assert.equal(await page.evaluate(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('update_folder')).then(h => h.kind)), 'directory');
+    assert.ok(await box(page).isHidden());
+  });
+
+  test('a copy that Chrome does not run is refused and left alone; closing the picker is fine', async (t) => {
+    const { ctx, page, reload } = await open(t);
+    await github(ctx);
+    await reload();
+    const copy = extensionWith(t, {});
+    const before = snapshot(copy);
+    await pickFolder(page, copy);
+    await page.evaluate(() => { window.right = window.showDirectoryPicker; window.showDirectoryPicker = async () => { throw new DOMException('The user aborted a request.', 'AbortError'); }; });
+    await box(page).getByText('Update now').click();
+    await page.click('#btn-review-apply');
+    await hint(page, 'No folder');
+    await page.evaluate(() => { window.showDirectoryPicker = window.right; });
+    await page.click('#btn-review-apply');
+    await hint(page, 'not the folder');
+    assert.deepEqual(snapshot(copy), before);
+    assert.ok(await page.locator('#btn-review-apply').isVisible());
+  });
+
+  test('nothing is replaced after a lost connection, a damaged file or a wrong version; a locked file brings the old ones back', async (t) => {
+    const ext = extensionWith(t, {});
+    const { ctx, page, reload } = await open(t, { ext });
+    const edit = { 'db/indexeddb.js': 'changed', 'modules/undo.js': 'changed' };
+    const hub = await github(ctx, { edit });
+    await reload();
+    const before = snapshot(ext);
+    const writes = await pickFolder(page, ext);
+    await box(page).getByText('Update now').click();
+    const fails = async (text) => {
+      await page.click('#btn-review-apply');
+      await hint(page, text);
+      assert.deepEqual(snapshot(ext), before);
+    };
+    hub.offline.add('modules/undo.js');
+    await fails('Could not reach GitHub');
+    hub.offline.clear();
+    hub.damage.add('modules/undo.js');
+    await fails('did not arrive');
+    hub.damage.clear();
+    writes.fail = 'modules/undo.js';
+    await fails('The file is locked');
+    await github(ctx, { version: '98.0', edit });
+    await fails('not complete');
+    await page.click('#btn-review-close');
+    await box(page).getByText('Update now').click(); // the folder is known, so this one click is enough
+    await hint(page, 'not complete');
+    assert.equal(await page.evaluate(() => window.pickerOpened), 1); // asked for the folder once
+  });
+});

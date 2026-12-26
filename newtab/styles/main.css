@@ -1232,6 +1232,18 @@ body:not([data-theme="light"]) .bookmark-select {
   font-size: var(--font-size-sm);
 }
 
+/* ── Update box ── */
+#update-box { /* on the left, the settings open on the right */
+  left: 28px;
+  bottom: 100px;
+}
+
+#update-box p {
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-line;
+}
+
 /* ── Add Link Modal ── */
 .custom-link-content {
   background: var(--modal-bg);

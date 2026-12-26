@@ -7,6 +7,7 @@ import { initSelection, clearSelection, pruneSelection } from '../modules/select
 import { openReview, closeReview, askText } from '../modules/review.js';
 import { say, offerUndo } from '../modules/undo.js';
 import { offerGuide, startGuide } from '../modules/guide.js';
+import { checkForUpdate } from '../modules/update.js';
 import { getPictures, cleanPictures } from '../modules/pictures.js';
 import { findDuplicates, findDeadLinks, sortBoard, sortWithAi, askBoardTab, suggestBoardTags } from '../modules/tools.js';
 import {
@@ -238,6 +239,7 @@ let activeBoardId = null;   // tracks the board column last interacted with
 
   document.getElementById('btn-guide').addEventListener('click', startGuide);
   await offerGuide();
+  checkForUpdate();
 })();
 
 // ─────────────────────────────────────────────
@@ -995,6 +997,8 @@ importJsonInput.addEventListener('change', async (e) => {
 });
 
 document.getElementById('btn-backup').addEventListener('click', exportAll);
+document.getElementById('btn-check-update').addEventListener('click', () => checkForUpdate(true));
+document.getElementById('running-version').textContent = `Board Tab ${chrome.runtime.getManifest().version}`;
 document.getElementById('btn-restore-backup').addEventListener('click', () => importJsonInput.click());
 
 // ─────────────────────────────────────────────

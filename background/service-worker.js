@@ -10,7 +10,7 @@ chrome.runtime.onStartup.addListener(syncAlarms); // Chrome may forget alarms wh
 // ─────────────────────────────────────────────
 // Install — register context menus
 // ─────────────────────────────────────────────
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   syncAlarms(); // an update clears them
   chrome.contextMenus.create({
     id: 'bt-open-incognito',
@@ -29,6 +29,10 @@ chrome.runtime.onInstalled.addListener(() => {
     title: 'Open Board Tab beside this page',
     contexts: ['page', 'frame']
   });
+
+  if (reason !== 'update') return;
+  // While an update restarted us, Chrome put its own page into every new tab
+  for (const { id, url } of await chrome.tabs.query({})) if (url === 'chrome://newtab/') chrome.tabs.update(id, { url });
 });
 
 // ─────────────────────────────────────────────
