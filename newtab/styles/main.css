@@ -1685,14 +1685,15 @@ body:not([data-theme="light"]) .bookmark-select {
   bottom: 24px;
   left: 24px;
   z-index: var(--z-floating-btn);
-  width: 48px;
   height: 48px;
-  border-radius: 50%;
+  padding: 0 20px 0 16px;
+  border-radius: 24px;
   background: var(--color-accent);
   border: none;
   color: white;
+  font: 600 14px var(--font-ui);
   display: flex;
-  justify-content: center;
+  gap: 8px;
   align-items: center;
   box-shadow: 0 4px 20px var(--color-accent-glow);
   cursor: pointer;
@@ -1709,35 +1710,7 @@ body:not([data-theme="light"]) .bookmark-select {
   outline: none !important;
 }
 
-#btn-layout-settings {
-  left: auto;
-  right: 24px;
-  z-index: var(--z-floating-btn);
-}
-
-.layout-settings-menu {
-  position: fixed;
-  bottom: 80px;
-  right: 24px;
-  background: var(--bg-panel);
-  backdrop-filter: var(--column-backdrop);
-  -webkit-backdrop-filter: var(--column-backdrop);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 16px;
-  z-index: var(--z-modal);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  width: 200px;
-  color: var(--text-primary);
-}
-
-.layout-settings-menu .menu-title {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
-
-.layout-settings-menu .menu-options {
+.layout-options {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1745,7 +1718,7 @@ body:not([data-theme="light"]) .bookmark-select {
   font-size: 14px;
 }
 
-.layout-settings-menu label {
+.layout-options label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2959,8 +2932,7 @@ body[data-theme="light"] .google-suggestions-panel,
 body[data-theme="light"] .custom-link-content,
 body[data-theme="light"] .qs-picker-content,
 body[data-theme="light"] .import-modal-content,
-body[data-theme="light"] .scratchpad-widget,
-body[data-theme="light"] .layout-settings-menu {
+body[data-theme="light"] .scratchpad-widget {
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.16);
 }
 

@@ -2,16 +2,26 @@
 // Handles: Quick Save shortcut, context menu registration, message routing, alarms.
 
 import { syncAlarms, ring, answer, countOpens } from '../modules/alarms.js';
+import { findUpdate, showUpdate } from '../modules/release.js';
 
-chrome.alarms.onAlarm.addListener((alarm) => ring(alarm.name));
-chrome.notifications.onClicked.addListener(answer);
-chrome.runtime.onStartup.addListener(syncAlarms); // Chrome may forget alarms when it closes
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === 'update') findUpdate().catch(() => {}); // no internet: the next hour tries again
+  else ring(name);
+});
+chrome.notifications.onClicked.addListener((id) => id === 'update' ? showUpdate() : answer(id));
+
+// Chrome may forget alarms when it closes, and an update clears them
+const startAlarms = () => {
+  syncAlarms();
+  chrome.alarms.create('update', { delayInMinutes: 1, periodInMinutes: 60 });
+};
+chrome.runtime.onStartup.addListener(startAlarms);
 
 // ─────────────────────────────────────────────
 // Install — register context menus
 // ─────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  syncAlarms(); // an update clears them
+  startAlarms();
   chrome.contextMenus.create({
     id: 'bt-open-incognito',
     title: 'Open in Incognito',

@@ -315,6 +315,48 @@ describe('2. daily fixes', { concurrency: 4 }, () => {
     assert.deepEqual(titles.slice(0, 3), ['t0', 't1', 't2']);
     assert.equal(titles.length, 990);
   });
+
+  test('one Settings button leads to all settings', async (t) => {
+    const { page, db, reload, errors } = await open(t);
+    await db(seed);
+    await reload();
+    const panel = page.locator('#settings-panel');
+    const button = page.getByRole('button', { name: 'Settings', exact: true });
+    assert.equal(await page.locator('.floating-settings-btn').count(), 1);
+    await button.click();
+    await panel.getByRole('heading', { name: 'Settings' }).waitFor();
+    for (const name of ['Backup Now', 'Check for Updates', 'Upload Wallpaper', 'Light']) assert.ok(await panel.getByRole('button', { name, exact: true }).count(), name);
+
+    // the layout
+    await panel.getByLabel('Smooth Grid').check();
+    await page.locator('.workspace.layout-grid').waitFor();
+    assert.ok(await panel.getByRole('button', { name: 'Tidy Up' }).isHidden()); // only for the free canvas
+    await reload();
+    await page.locator('.workspace.layout-grid').waitFor();
+    await button.click();
+    await panel.getByLabel('Free Canvas').check();
+    await panel.getByRole('button', { name: 'Tidy Up' }).click();
+    await page.locator('#settings-panel.hidden').waitFor({ state: 'attached' }); // so that the tidy canvas can be seen
+
+    // the clock: the same setting here and in the top bar
+    await button.click();
+    const clock = page.locator('#ambient-time');
+    assert.match(await clock.textContent(), /[AP]M/);
+    await panel.locator('label', { has: page.locator('#clock-24h-checkbox') }).click();
+    await page.waitForFunction(() => /^\d\d:\d\d$/.test(document.getElementById('ambient-time').textContent));
+    await reload();
+    assert.match(await clock.textContent(), /^\d\d:\d\d$/);
+    assert.ok(await page.locator('#clock-24h-checkbox').isChecked());
+    await page.click('#ambient-clock-widget');
+    assert.ok(!await page.locator('#clock-24h-checkbox').isChecked());
+
+    // the weather
+    await button.click();
+    await panel.getByRole('button', { name: 'Weather City' }).click();
+    await page.locator('.modal:not(.hidden)', { hasText: 'City' }).waitFor();
+    await page.keyboard.press('Escape');
+    assert.deepEqual(errors, []);
+  });
 });
 
 describe('3. notes, tags and selecting many links', { concurrency: 4 }, () => {
@@ -967,7 +1009,7 @@ describe('7. live cards', { concurrency: 4 }, () => {
     const { page, db, reload } = await open(t);
     await db(seed);
     await reload();
-    const alarms = () => page.evaluate(() => chrome.alarms.getAll());
+    const alarms = () => page.evaluate(() => chrome.alarms.getAll().then(all => all.filter(a => a.name !== 'update')));
     const card = await addCard(page, 'Focus Timer');
     await card.getByRole('button', { name: '5', exact: true }).click();
     await card.getByText('5:00').waitFor();
@@ -1272,7 +1314,7 @@ describe('10. reminders and the Today card', { concurrency: 4 }, () => {
     await db(seed);
     await page.evaluate(() => chrome.bookmarks.create({ parentId: '1', title: 'Chrome link', url: 'https://c.example/' }));
     await reload();
-    const alarms = () => page.evaluate(() => chrome.alarms.getAll().then(all => all.length));
+    const alarms = () => page.evaluate(() => chrome.alarms.getAll().then(all => all.filter(a => a.name !== 'update').length));
     const row = (name) => page.locator('.bookmark-item', { hasText: name });
     await remind(page, row('Alpha'), 'Tomorrow');
     await today(page).getByText('Alpha').waitFor();
@@ -1306,7 +1348,7 @@ describe('10. reminders and the Today card', { concurrency: 4 }, () => {
     }), ids);
     const shown = () => page.evaluate(() => chrome.notifications.getAll().then(Object.keys));
     await today(page).locator('.today-row.due', { hasText: 'Alpha' }).waitFor();
-    await page.waitForFunction(() => chrome.alarms.getAll().then(all => !all.length)); // both went off
+    await page.waitForFunction(() => chrome.alarms.getAll().then(all => all.every(a => a.name === 'update'))); // both went off
     await page.waitForFunction(() => import('/db/indexeddb.js').then(m => m.DB.settings.get('reminders')).then(all => all.every(r => r.rung)));
     assert.deepEqual(await shown(), [`reminder:${ids.alpha}`]); // Beta is in Trash
 
@@ -1722,6 +1764,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     await reload();
     await box(page).waitFor();
     assert.equal(hub.looked, 1);
+    assert.deepEqual(await page.evaluate(() => chrome.notifications.getAll().then(Object.keys)), ['update']); // it does not matter who finds it
     await box(page).getByText('Later').click();
     await page.waitForFunction(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('update')).then(u => u.later_until)); // saved in the background
     await reload();
@@ -1737,6 +1780,59 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     await db((DB, data) => DB.load(data), dump);
     assert.equal(await db(DB => DB.settings.get('update_folder')), null);
     assert.deepEqual(errors, []);
+  });
+
+  test('one notification for each new version, also when no Board Tab is open; a click shows the box', async (t) => {
+    const { ctx, page, base, db } = await open(t);
+    const [sw] = ctx.serviceWorkers();
+    const release = (tag) => sw.evaluate((tag) => {
+      self.looked = 0;
+      self.realFetch ??= self.fetch; // Chrome needs it for the picture in the notification
+      self.fetch = async (url, options) => {
+        if (!String(url).startsWith('https://api.github.com/')) return self.realFetch(url, options);
+        self.looked++;
+        if (!tag) throw new TypeError('offline');
+        return Response.json({ tag_name: tag, body: 'Faster boards' });
+      };
+    }, tag);
+    const ring = async () => { await sw.evaluate(() => chrome.alarms.onAlarm.dispatch({ name: 'update' })); await page.waitForTimeout(300); };
+    const shown = () => sw.evaluate(() => chrome.notifications.getAll().then(Object.keys));
+    const looked = () => sw.evaluate(() => self.looked);
+    const daysAgo = () => db(DB => DB.settings.update('update', u => ({ ...u, checked_at: 1, later_until: Date.now() + 80_000_000 }))); // "Later" was pressed on the last one
+    assert.equal((await sw.evaluate(() => chrome.alarms.get('update'))).periodInMinutes, 60);
+    await page.evaluate(() => import('/modules/alarms.js').then(m => m.syncAlarms())); // tidies the other alarms
+    assert.ok(await sw.evaluate(() => chrome.alarms.get('update')));
+    await sw.evaluate(() => {
+      self.sent = [];
+      const create = chrome.notifications.create;
+      chrome.notifications.create = (id, about) => { self.sent.push(`${about.title}. ${about.message}`); return create.call(chrome.notifications, id, about); };
+    });
+
+    await daysAgo();
+    await page.goto('about:blank');
+    await release(null);
+    await ring();
+    assert.equal(await looked(), 1);
+    await ring(); // no internet the first time, so it tries again
+    assert.equal(await looked(), 2);
+    assert.deepEqual(await shown(), []);
+    await release('v99.1');
+    await ring();
+    assert.deepEqual(await shown(), ['update']);
+    assert.deepEqual(await sw.evaluate(() => self.sent), ['Board Tab 99.1 is ready. Click to see what is new and update.']);
+    await sw.evaluate(() => chrome.notifications.clear('update'));
+    await ring();
+    assert.deepEqual([await shown(), await looked()], [[], 1]); // told once, and asked GitHub once
+
+    await page.goto(`${base}/newtab/index.html`);
+    await daysAgo();
+    await page.goto('about:blank');
+    await release('v99.2');
+    await ring();
+    assert.deepEqual(await shown(), ['update']);
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), sw.evaluate(() => chrome.notifications.onClicked.dispatch('update'))]);
+    await box(tab).getByText('Board Tab 99.2 is ready').waitFor(); // although "Later" still runs
+    assert.deepEqual(await shown(), []);
   });
 
   test('no box for the same, an older or a strange version, no release, or no internet; Settings gives an answer', async (t) => {
@@ -1795,6 +1891,7 @@ describe('13. updates from GitHub', { concurrency: 4 }, () => {
     assert.ok(!fs.existsSync(path.join(ext, 'tests')) && !fs.existsSync(path.join(ext, '.github')));
     assert.deepEqual(fs.readdirSync(ext).filter(f => f.startsWith('update-check')), []);
     assert.ok(page.url().startsWith(base));
+    assert.deepEqual(await page.evaluate(() => chrome.notifications.getAll().then(Object.keys)), []); // nothing left to tell
     assert.equal(await page.evaluate(() => import('/db/indexeddb.js').then(({ DB }) => DB.settings.get('update_folder')).then(h => h.kind)), 'directory');
     assert.ok(await box(page).isHidden());
   });

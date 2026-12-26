@@ -34,3 +34,13 @@ Automatic installing without a click, removing files a new version no longer has
 - A file is locked while writing. (old files are put back)
 - Release text comes from outside. (shown as plain text)
 - The release tag and the version in the files differ, which would offer the update forever. (refused)
+
+## 3.2: a notification
+
+**Asked in chat:** "make it send a notification when an update is available".
+
+- The background wakes every hour and runs the same look as the page (`findUpdate` in `modules/release.js`). GitHub is still asked at most once a day; after a failed look the next hour tries again.
+- Whoever finds a new version first, page or background, sends the notification. The setting `update.told` keeps it to one for each version.
+- A click opens Board Tab with the box, also when *Later* was pressed on the version before.
+- No new permission: reminders already use notifications.
+- Left out: a switch to turn it off, and a button in the notification that installs right away. Chrome lets only a click inside a page change files.
