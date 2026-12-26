@@ -39,6 +39,7 @@ const _short = (text) => text.replace(/\s+/g, ' ').slice(0, 80);
  * @returns {Promise<number[]>} per link, the index of its board, or -1 to leave it
  */
 export async function suggestBoards(links, boards, run) {
+  // shortcut: about 50 boards fit in the model's memory, split the list if someone has more
   const session = await _createSession([
     'You sort web links into boards. The boards are:',
     ...boards.map((b, i) => `${i + 1}. ${_short(b.title)} (has: ${b.examples.map(_short).join(', ') || 'nothing yet'})`),

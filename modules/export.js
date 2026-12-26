@@ -98,11 +98,18 @@ export async function importFromJson(json) {
   return _importGenericJson(data);
 }
 
-// Add bookmarks to a new page, skipping repeated addresses
+// Add bookmarks from a file to a new page, skipping repeated addresses.
+// The file may be hand-made: one value of the wrong type would stop every board from rendering.
 async function _addUnique(pageId, items) {
   const seen = new Set();
-  const unique = items.filter(i => !seen.has(i.url) && seen.add(i.url));
-  await DB.bookmarks.createMany(pageId, unique);
+  const unique = items.filter(i => typeof i?.url === 'string' && !seen.has(i.url) && seen.add(i.url));
+  await DB.bookmarks.createMany(pageId, unique.map(i => ({
+    url: i.url,
+    title: String(i.title || ''),
+    favicon: String(i.favicon || ''),
+    description: String(i.description || ''),
+    tags: Array.isArray(i.tags) ? i.tags.map(String) : []
+  })));
   return { imported: unique.length, skipped: items.length - unique.length };
 }
 

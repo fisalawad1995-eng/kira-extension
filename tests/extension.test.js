@@ -258,6 +258,22 @@ describe('2. daily fixes', { concurrency: 4 }, () => {
     assert.deepEqual((await db(DB => DB.boards.getAll())).map(b => b.title).sort(), ['Bookmarks bar', 'Recipes']);
   });
 
+  test('an import file with wrong value types cannot break the boards', async (t) => {
+    const { page, reload, errors } = await open(t);
+    const file = {
+      _boardtab_export_version: '1.0', type: 'page', page: { title: 'P' },
+      bookmarks: [{ url: 'https://ok.example/', title: 7, tags: 'work', description: 5 }, { title: 'No address' }, null]
+    };
+    page.answer = '';
+    await page.setInputFiles('#import-json-input', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await page.locator('.bookmark-item').first().waitFor();
+    await reload();
+    assert.deepEqual(await page.locator('.bookmark-title').allTextContents(), ['7']);
+    await page.fill('#search-input', 'ok.example');
+    await page.locator('.search-result-item').waitFor();
+    assert.deepEqual(errors, []);
+  });
+
   test('a big JSON import keeps order and skips repeats', async (t) => {
     const { page, db } = await open(t);
     const result = await page.evaluate(async () => {

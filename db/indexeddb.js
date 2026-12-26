@@ -254,7 +254,8 @@ const BACKUP_FIELDS = {
 };
 
 function _isValidRow(row, fields) {
-  return !!row && fields.every(f => typeof row[f] === 'string') && (row.tags === undefined || Array.isArray(row.tags));
+  return !!row && fields.every(f => typeof row[f] === 'string') &&
+    typeof (row.description ?? '') === 'string' && Array.isArray(row.tags ?? []);
 }
 
 // ─────────────────────────────────────────────
