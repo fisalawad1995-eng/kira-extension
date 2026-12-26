@@ -1,6 +1,26 @@
-# Board Tab (Kira Extension) — Comprehensive Update Documentation
+# Board Tab (Kira Extension)
 
-This document provides a complete overview of all the new features, productivity widgets, workflow enhancements, and visual refinements implemented across the extension.
+Your new tab as a visual bookmark workspace. This guide covers every feature.
+
+**Install or update:** open `chrome://extensions`, turn on *Developer mode*, then *Load unpacked* and pick this folder (or press the reload arrow on the Board Tab card after an update).
+
+**Run the tests:** `node --test tests/extension.test.js` (needs [Playwright](https://playwright.dev) with Chromium).
+
+---
+
+## New in 2.1
+
+- **Your bookmarks are safer**
+  - *Hide Folder* on a Chrome folder board only hides it. Nothing in Chrome is deleted. Bring it back with *Settings › Restore Hidden Folders*.
+  - Deleted pages go to Trash with their links, like boards do.
+  - A restored link whose board is gone appears on a *Recovered* board.
+  - *Settings › Backup* saves all boards, links, notes and settings to one file and restores them. Chrome's own bookmarks are not in the file.
+- **Notes and tags on boards**: links show their note and `#tags`, and search finds both. Right-click a link › *Edit note & tags*.
+- **Select many links**: hover a link and tick its box, then click more links (`Shift+Click` for a range). Open, move, tag or delete them together. `Esc` cancels.
+- **New `Ctrl+K` commands**: *Find Duplicate Links*, *Find Dead Links*, *Backup Now*, and *Sort "board" by name / newest*. *Find Dead Links* asks for permission to visit your links and gives it back when it is done.
+- **Daily fixes**: boards stay on the page you opened, popup saves appear right away, new boards open in free space, and Chrome import includes links that are not in a folder.
+
+Notes, tags, selecting and the `Ctrl+K` clean-up commands work on boards you made. Chrome folder boards show Chrome's own bookmarks, which cannot store notes.
 
 ---
 
@@ -10,14 +30,14 @@ The extension popup has been redesigned into an intelligent bookmarking and sess
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ [Favicon]  [ ✎ Rename: Patient Referral                 ]  │
-│            https://his.safeerhospital.com/app/...          │
+│ [Favicon]  [ ✎ Rename: Weekly Team Report               ]  │
+│            https://docs.example.com/report/...             │
 ├────────────────────────────────────────────────────────────┤
-│ Save to Board: [ E2NEXT ▾ ]     ✨ Suggested for this site  │
+│ Save to Board: [ Work ▾ ]       ✨ Suggested for this site  │
 │ Page:          [ General ▾ ]                               │
 │                                                            │
 │ › Add note & tags                                          │
-│ ⚠ Already saved in E2NEXT › General  [Open] [Move here]   │
+│ ⚠ Already saved in Work › General    [Open] [Move here]   │
 │                                                            │
 │ [x] Close this tab after saving                            │
 │ [         Save (Enter)         ]  [     Cancel (Esc)     ] │
@@ -41,7 +61,7 @@ The extension popup has been redesigned into an intelligent bookmarking and sess
   - Shows where the link already lives and provides a **Move here** button to transfer it instantly.
 - **Notes & Tagging**:
   - Expandable **Add note & tags** section supporting notes up to 500 characters and `#tags` (e.g., `#dev #docs`).
-  - Tags are indexed in the global search engine and can be queried using `#tag` or keyword search.
+  - Find them again with keyword search, or type `#tag` in the search box at the top.
 - **Declutter Toggle**:
   - Optional `"Close this tab after saving"` checkbox that remembers your preference.
 - **Multi-Scope Tab Stashing**:
@@ -85,7 +105,7 @@ Three ambient widgets integrated directly into the workspace top bar and canvas:
 
 ### Live Weather Badge
 - Powered by the Open-Meteo API (zero API key configuration required).
-- Fetches real-time temperature (°C), current conditions (sunny, partly cloudy, rain, etc.), and localized city name using browser geolocation.
+- Fetches real-time temperature (°C), current conditions (sunny, partly cloudy, rain, etc.), and city name. Click the badge to set your city.
 - Automatically cached to prevent unnecessary network requests.
 
 ### Draggable Floating Scratchpad & Daily Tasks
@@ -104,20 +124,18 @@ Three ambient widgets integrated directly into the workspace top bar and canvas:
 
 A centralized search and command runner for high-velocity navigation.
 
-- **Fast Bookmark Search**: Fuzzy title, URL, breadcrumb, and `#tag` search across all boards.
+- **Fast Bookmark Search**: Fuzzy title, URL, breadcrumb, tag, and note search across all boards.
 - **Board Quick-Jump**: Type `#<board-name>` to jump directly to any board on the canvas with an animated pulse highlight.
 - **Action Commands**: Prefix with `>` to run workspace commands:
-  - `>Toggle Light / Dark Theme`
-  - `>Switch to Free Canvas / Grid Layout`
-  - `>Open Scratchpad`
-  - `>Stash Open Tabs`
-  - `>Import Bookmarks` / `>Export Backup`
+  - Theme, layout, scratchpad, privacy blur, tidy up
+  - New board, stash tabs, import, trash, backup
+  - Find duplicate links, find dead links, sort a board
 - **Global Single-Key Shortcuts**:
   - `B`: Add Board
-  - `S`: Open Settings
-  - `N`: Add Link
-  - `P`: Toggle Pan Mode
-  - `T`: Open Trash Panel
+  - `S`: Stash Open Tabs
+  - `N`: Open or Close the Scratchpad
+  - `P`: Toggle Privacy Blur
+  - `T`: Tidy Up the Canvas
   - `Esc`: Close any active modal or menu
 
 ---
@@ -125,7 +143,7 @@ A centralized search and command runner for high-velocity navigation.
 ## 5. Tab Management & Bulk Actions
 
 - **Stash All Tabs Modal**:
-  - Accessible via the `#btn-stash-tabs` button in the top bar.
+  - Open it with the *Stash Tabs* button in the top bar, or press `S`.
   - Review all open tabs with checkboxes to select/deselect specific tabs before stashing.
   - Automatically packages selected tabs into a new dated board (e.g., `Session — Nov 5, 12:00 PM`) or merges into an existing board.
   - Optional declutter checkbox to close saved tabs immediately.
@@ -160,19 +178,3 @@ A centralized search and command runner for high-velocity navigation.
   - Eliminated the white gradient haze on Light Mode (`body[data-theme="light"]::before`), allowing background wallpapers to display at full clarity.
 - **Theme Switcher Synchronization**:
   - Settings sidebar controls and Spotlight commands stay in sync regardless of how the theme is toggled.
-
----
-
-## 8. Summary of Files Changed
-
-| File | Purpose |
-| :--- | :--- |
-| `popup/quick-save-picker.html` | Markup and styling for the redesigned Quick Save popup |
-| `popup/popup.js` | Logic for smart suggestions, inline rename, duplicate detection, tags, stashing, and undo |
-| `modules/boards.js` | In-place bookmark renaming (`✎` hover, double-click, context menu) for custom & native boards |
-| `modules/widgets.js` | Clock, Weather badge, Scratchpad, To-Do list, Spotlight palette, and Tidy Up Canvas |
-| `modules/theme.js` | Light/Dark tokens, accent colors, and wallpaper contrast handling |
-| `modules/search.js` | Tag search (`#tag`) and real-time index updates |
-| `newtab/app.js` | Wiring for rename callbacks, widget initialization, and canvas panning |
-| `newtab/styles/main.css` | Styling for bookmark rename inputs, widgets, modals, and Light Mode overrides |
-| `manifest.json` | Registered `Alt+Shift+S` action shortcut and background permissions |

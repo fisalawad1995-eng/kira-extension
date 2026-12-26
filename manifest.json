@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Board Tab",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Your new tab as a premium visual bookmark workspace — boards, pages, quick save, smart search, and more.",
   "permissions": [
     "bookmarks",
